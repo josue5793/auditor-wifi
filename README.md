@@ -4,7 +4,7 @@ Auditoría profesional de redes wifi para técnicos e instaladores, en español 
 
 No solo mide tu red: te dice qué está mal y cómo arreglarlo.
 
-## Qué hace la versión 0.1.1
+## Qué hace la versión 0.1.2
 
 - **Diagnóstico rápido** con puntuación y semáforo de estado.
 - **Escaneo wifi**: redes cercanas, señal, banda, canal, ancho y seguridad.
@@ -56,3 +56,7 @@ Lee [CONTRIBUTING.md](CONTRIBUTING.md). Los módulos están pensados para que pu
 ## Licencia
 
 Apache License 2.0. Ver [LICENSE](LICENSE).
+
+## Firma de actualizaciones
+
+Los APK de las releases se firman siempre con la misma clave guardada en los secretos de GitHub Actions (`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` y `ANDROID_KEY_PASSWORD`), para que Android acepte cada actualización sin conflicto de paquete.
