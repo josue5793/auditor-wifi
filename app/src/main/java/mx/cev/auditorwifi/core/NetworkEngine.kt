@@ -178,18 +178,71 @@ class NetworkEngine(context: Context) {
                         tcpLatency(ip, listOf(80, 443, 22, 53, 8080)) != null
                     if (!reachable && ip != info.ip && ip != info.gateway) return@async null
                     val mac = arp[ip].orEmpty()
+                    val hostname = runCatching { InetAddress.getByName(ip).canonicalHostName }
+                        .getOrDefault("").takeIf { it != ip }.orEmpty()
+                    val vendor = vendorOf(mac)
+                    val services = if (reachable) probeServices(ip) else emptyList()
                     LanDevice(
                         ip = ip,
-                        hostname = runCatching { InetAddress.getByName(ip).canonicalHostName }
-                            .getOrDefault("").takeIf { it != ip }.orEmpty(),
+                        hostname = hostname,
                         mac = mac,
-                        vendor = vendorOf(mac),
+                        vendor = vendor,
                         latencyMs = (System.nanoTime() - start) / 1_000_000,
                         isGateway = ip == info.gateway,
                         isSelf = ip == info.ip,
+                        deviceType = deviceTypeOf(hostname, vendor, services, ip == info.gateway, ip == info.ip),
+                        services = services,
                     )
                 }
             }.awaitAll().filterNotNull().sortedBy { it.ip.substringAfterLast('.').toIntOrNull() ?: 0 }
+        }
+    }
+
+    suspend fun pingOnce(ip: String): Long? = withContext(Dispatchers.IO) {
+        icmpLatency(ip) ?: tcpLatency(ip, listOf(80, 443, 53, 22, 8080))
+    }
+
+    private fun probeServices(ip: String): List<String> {
+        val ports = listOf(
+            80 to "Web", 443 to "Web segura", 22 to "SSH", 53 to "DNS",
+            8080 to "Web alterna", 8443 to "Web segura alterna", 3389 to "Escritorio remoto",
+            445 to "Archivos Windows", 139 to "Archivos Windows", 9100 to "Impresora",
+            554 to "Cámara RTSP", 37777 to "DVR Dahua", 8000 to "DVR / cámara",
+            1883 to "MQTT", 5000 to "NAS / servicio", 62078 to "iPhone",
+        )
+        return ports.filter { (port, _) -> tcpConnects(ip, port, 350) }.map { it.second }.distinct()
+    }
+
+    private fun tcpConnects(host: String, port: Int, timeoutMs: Int): Boolean = try {
+        Socket().use { it.connect(InetSocketAddress(host, port), timeoutMs) }
+        true
+    } catch (_: Exception) {
+        false
+    }
+
+    private fun deviceTypeOf(
+        hostname: String,
+        vendor: String,
+        services: List<String>,
+        isGateway: Boolean,
+        isSelf: Boolean,
+    ): String {
+        val name = hostname.lowercase()
+        return when {
+            isSelf -> "Este teléfono"
+            isGateway -> "Router / puerta de enlace"
+            services.any { it.contains("DVR") || it.contains("RTSP") } -> "DVR / cámara"
+            services.contains("Impresora") -> "Impresora"
+            name.contains("servidor") || name.contains("server") -> "Servidor"
+            name.contains("informatica") || name.contains("lab") || vendor == "PC de laboratorio" -> "PC de laboratorio"
+            name.contains("archer") || name.contains("tp-link") || name.contains("wr841") || vendor == "TP-Link" -> "Router / punto de acceso"
+            name.contains("switch") || name.contains("sg2218") -> "Switch"
+            name.contains("moto") || name.contains("galaxy") || name.contains("redmi") || name.contains("iphone") || services.contains("iPhone") -> "Teléfono"
+            name.contains("tv") || name.contains("chromecast") || name.contains("roku") -> "TV / reproductor"
+            services.contains("Escritorio remoto") || services.contains("Archivos Windows") -> "Computadora Windows"
+            services.contains("SSH") -> "Equipo Linux / servidor"
+            services.isNotEmpty() -> "Equipo con servicios de red"
+            else -> "Desconocido"
         }
     }
 
@@ -203,7 +256,8 @@ class NetworkEngine(context: Context) {
     private fun vendorOf(mac: String): String {
         val oui = mac.replace(":", "").replace("-", "").take(6).uppercase()
         return when (oui) {
-            "5CA6E6", "5CE931", "9483C4", "306893", "503DE5", "54AF97" -> "TP-Link"
+            "5CA6E6", "5CE931", "9483C4", "306893", "503DE5", "54AF97", "A42BB0", "C46E1F", "E894F6" -> "TP-Link"
+            "001A2B", "3C7A9F" -> "Equipo de red"
             "D85ED3", "D89EF3" -> "Servidor / PC"
             "DC07F8" -> "DVR / cámara"
             "F4B520", "E0D55E", "1C1B0D", "408D5C", "10FFE0" -> "PC de laboratorio"

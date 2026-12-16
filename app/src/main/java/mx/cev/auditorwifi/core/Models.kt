@@ -46,7 +46,12 @@ data class LanDevice(
     val latencyMs: Long? = null,
     val isGateway: Boolean = false,
     val isSelf: Boolean = false,
-)
+    val deviceType: String = "Desconocido",
+    val services: List<String> = emptyList(),
+) {
+    val identified: Boolean get() = deviceType != "Desconocido" || hostname.isNotBlank() || vendor.isNotBlank()
+    val displayName: String get() = hostname.ifBlank { if (vendor.isNotBlank()) "$vendor · $deviceType" else deviceType }
+}
 
 data class Finding(
     val severity: Severity,

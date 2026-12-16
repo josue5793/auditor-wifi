@@ -9,6 +9,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -55,6 +56,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -72,6 +74,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import mx.cev.auditorwifi.core.AuditSnapshot
 import mx.cev.auditorwifi.core.AuditStorage
@@ -83,6 +86,8 @@ import mx.cev.auditorwifi.core.NetworkEngine
 import mx.cev.auditorwifi.core.ProbeResult
 import mx.cev.auditorwifi.core.ReportPdf
 import mx.cev.auditorwifi.core.Severity
+import mx.cev.auditorwifi.core.AppThemes
+import mx.cev.auditorwifi.core.ThemePrefs
 import mx.cev.auditorwifi.core.WifiNetwork
 import mx.cev.auditorwifi.core.channelScores
 import mx.cev.auditorwifi.update.UpdateManager
@@ -91,9 +96,9 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private val Bg = Color(0xFF0B1220)
-private val Surface = Color(0xFF16213A)
-private val Accent = Color(0xFF38BDF8)
+private var Bg by mutableStateOf(Color(0xFF0B1220))
+private var Surface by mutableStateOf(Color(0xFF16213A))
+private var Accent by mutableStateOf(Color(0xFF38BDF8))
 private val Green = Color(0xFF22C55E)
 private val Yellow = Color(0xFFFACC15)
 private val Red = Color(0xFFEF4444)
@@ -111,23 +116,44 @@ enum class Tab(val label: String, val icon: ImageVector) {
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val themePrefs = ThemePrefs(this)
+        val initialTheme = AppThemes.byId(themePrefs.themeId)
+        Bg = initialTheme.background
+        Surface = initialTheme.surface
+        Accent = initialTheme.accent
         setContent {
+            var themeId by remember { mutableStateOf(themePrefs.themeId) }
+            val theme = AppThemes.byId(themeId)
+            Bg = theme.background
+            Surface = theme.surface
+            Accent = theme.accent
             MaterialTheme(
-                colorScheme = darkColorScheme(
-                    primary = Accent,
-                    background = Bg,
-                    surface = Surface,
-                    onBackground = Color(0xFFF8FAFC),
-                    onSurface = Color(0xFFF8FAFC),
+                colorScheme = if (theme.dark) darkColorScheme(
+                    primary = theme.accent,
+                    background = theme.background,
+                    surface = theme.surface,
+                    onBackground = theme.onBackground,
+                    onSurface = theme.onBackground,
+                ) else lightColorScheme(
+                    primary = theme.accent,
+                    background = theme.background,
+                    surface = theme.surface,
+                    onBackground = theme.onBackground,
+                    onSurface = theme.onBackground,
                 )
-            ) { AuditorApp() }
+            ) {
+                AuditorApp(themeId = themeId, onThemeChange = { id ->
+                    themeId = id
+                    themePrefs.themeId = id
+                })
+            }
         }
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AuditorApp() {
+fun AuditorApp(themeId: String, onThemeChange: (String) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val engine = remember { NetworkEngine(context) }
@@ -281,7 +307,7 @@ fun AuditorApp() {
                 Text(status, Modifier.padding(16.dp), color = Accent)
             }
             when (tab) {
-                Tab.INICIO -> HomeScreen(info, score, findings, status, loading, onAudit = { startAudit() },
+                Tab.INICIO -> HomeScreen(info, score, findings, devices, status, loading, engine, onAudit = { startAudit() },
                     onPdf = {
                         scope.launch {
                             ReportPdf.createAndShare(context, info, score ?: 0, findings, networks, devices, probe)
@@ -299,6 +325,8 @@ fun AuditorApp() {
                     onAutoCheck = { autoCheck = it; updater.autoCheck = it },
                     onAutoDownload = { autoDownload = it; updater.autoDownload = it },
                     onCheckNow = { scope.launch { checkUpdates(manual = true) } },
+                    themeId = themeId,
+                    onThemeChange = onThemeChange,
                 )
             }
         }
@@ -366,11 +394,14 @@ fun HomeScreen(
     info: ConnectionInfo,
     score: Int?,
     findings: List<Finding>,
+    devices: List<LanDevice>,
     status: String,
     loading: Boolean,
+    engine: NetworkEngine,
     onAudit: () -> Unit,
     onPdf: () -> Unit,
 ) {
+    var locating by remember { mutableStateOf<LanDevice?>(null) }
     LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
             Card(colors = CardDefaults.cardColors(containerColor = Surface), shape = RoundedCornerShape(16.dp)) {
@@ -405,8 +436,129 @@ fun HomeScreen(
                 }
             }
         }
+        item {
+            DeviceLocatorSection(
+                devices = devices,
+                loading = loading,
+                onScan = onAudit,
+                onLocate = { locating = it },
+            )
+        }
         items(findings) { FindingCard(it) }
     }
+    locating?.let { device ->
+        LocateDeviceDialog(device = device, engine = engine, onClose = { locating = null })
+    }
+}
+
+@Composable
+fun DeviceLocatorSection(
+    devices: List<LanDevice>,
+    loading: Boolean,
+    onScan: () -> Unit,
+    onLocate: (LanDevice) -> Unit,
+) {
+    val identified = devices.count { it.identified }
+    val unknown = devices.size - identified
+    Card(colors = CardDefaults.cardColors(containerColor = Surface), shape = RoundedCornerShape(16.dp)) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Filled.Devices, contentDescription = null, tint = Accent)
+                Spacer(Modifier.size(8.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("Localizar dispositivos wifi", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                    Text(
+                        if (devices.isEmpty()) "Encuentra e identifica todo lo conectado a esta red."
+                        else "${devices.size} dispositivos · $identified identificados · $unknown por identificar",
+                        color = Color.LightGray, fontSize = 13.sp,
+                    )
+                }
+            }
+            Button(onClick = onScan, enabled = !loading, modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Filled.Refresh, contentDescription = null)
+                Spacer(Modifier.size(8.dp))
+                Text(if (devices.isEmpty()) "Buscar dispositivos" else "Volver a buscar")
+            }
+            devices.forEach { device ->
+                DeviceRow(device = device, onLocate = { onLocate(device) })
+            }
+        }
+    }
+}
+
+@Composable
+fun DeviceRow(device: LanDevice, onLocate: () -> Unit) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = Bg.copy(alpha = 0.55f)),
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier.fillMaxWidth().clickable { onLocate() },
+    ) {
+        Column(Modifier.padding(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier.size(12.dp).background(
+                        if (device.identified) Green else Yellow,
+                        RoundedCornerShape(6.dp),
+                    )
+                )
+                Spacer(Modifier.size(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(device.displayName, fontWeight = FontWeight.Bold)
+                    Text(
+                        "${device.ip} · ${device.deviceType}" +
+                            if (device.mac.isNotBlank()) " · ${device.mac}" else "",
+                        color = Color.LightGray, fontSize = 13.sp,
+                    )
+                    if (device.services.isNotEmpty()) {
+                        Text(device.services.joinToString(" · "), color = Accent, fontSize = 12.sp)
+                    }
+                }
+                Text("Localizar", color = Accent, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+            }
+        }
+    }
+}
+
+@Composable
+fun LocateDeviceDialog(device: LanDevice, engine: NetworkEngine, onClose: () -> Unit) {
+    var latency by remember { mutableStateOf<Long?>(device.latencyMs) }
+    var checks by remember { mutableStateOf(0) }
+    var failures by remember { mutableStateOf(0) }
+    LaunchedEffect(device.ip) {
+        while (true) {
+            val result = engine.pingOnce(device.ip)
+            latency = result
+            checks++
+            if (result == null) failures++
+            delay(1000)
+        }
+    }
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("Localizando ${device.displayName}") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("IP: ${device.ip}")
+                Text("Tipo: ${device.deviceType}")
+                if (device.mac.isNotBlank()) Text("MAC: ${device.mac}")
+                if (device.vendor.isNotBlank()) Text("Fabricante: ${device.vendor}")
+                if (device.services.isNotEmpty()) Text("Servicios: ${device.services.joinToString(", ")}")
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    latency?.let { "Responde en $it ms" } ?: "Sin respuesta en la última prueba",
+                    color = if (latency != null) Green else Red,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 18.sp,
+                )
+                Text("Pruebas: $checks · Fallos: $failures", color = Color.LightGray)
+                Text(
+                    "Camina por el sitio con esta ventana abierta: si la latencia baja y deja de fallar, estás cerca del equipo o de su punto de acceso. Para apagarlo o identificarlo físicamente, desconéctalo y observa cuándo deja de responder.",
+                    fontSize = 13.sp, color = Color.LightGray,
+                )
+            }
+        },
+        confirmButton = { Button(onClick = onClose) { Text("Cerrar") } },
+    )
 }
 
 @Composable
@@ -552,7 +704,9 @@ fun DevicesScreen(devices: List<LanDevice>) {
                     }
                     if (device.hostname.isNotBlank()) Text(device.hostname, color = Color.LightGray)
                     if (device.mac.isNotBlank()) Text(device.mac, color = Color.Gray, fontSize = 12.sp)
-                    if (device.vendor.isNotBlank()) Text(device.vendor, color = Accent, fontSize = 13.sp)
+                    Text(device.deviceType, color = Accent, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    if (device.vendor.isNotBlank()) Text(device.vendor, color = Color.LightGray, fontSize = 13.sp)
+                    if (device.services.isNotEmpty()) Text(device.services.joinToString(" · "), color = Accent, fontSize = 12.sp)
                     device.latencyMs?.let { Text("Respuesta: $it ms", color = Color.Gray, fontSize = 12.sp) }
                 }
             }
@@ -611,9 +765,47 @@ fun SettingsScreen(
     onAutoCheck: (Boolean) -> Unit,
     onAutoDownload: (Boolean) -> Unit,
     onCheckNow: () -> Unit,
+    themeId: String,
+    onThemeChange: (String) -> Unit,
 ) {
     LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item { Text("Ajustes", fontSize = 20.sp, fontWeight = FontWeight.Bold) }
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = Surface), shape = RoundedCornerShape(12.dp)) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("Color de las pantallas", fontWeight = FontWeight.Bold)
+                    Text("Elige el tema visual de la app. Se guarda automáticamente.", color = Color.LightGray, fontSize = 14.sp)
+                    AppThemes.options.chunked(2).forEach { row ->
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            row.forEach { option ->
+                                val selected = option.id == themeId
+                                Card(
+                                    colors = CardDefaults.cardColors(containerColor = option.background),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.weight(1f).clickable { onThemeChange(option.id) },
+                                ) {
+                                    Column(Modifier.padding(12.dp)) {
+                                        Row {
+                                            Box(Modifier.size(22.dp).background(option.accent, RoundedCornerShape(11.dp)))
+                                            Spacer(Modifier.size(8.dp))
+                                            Box(Modifier.size(22.dp).background(option.surface, RoundedCornerShape(11.dp)))
+                                        }
+                                        Spacer(Modifier.height(8.dp))
+                                        Text(
+                                            option.name,
+                                            color = option.onBackground,
+                                            fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Normal,
+                                        )
+                                        if (selected) Text("Seleccionado", color = option.accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                            if (row.size == 1) Spacer(Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+        }
         item {
             Card(colors = CardDefaults.cardColors(containerColor = Surface), shape = RoundedCornerShape(12.dp)) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {

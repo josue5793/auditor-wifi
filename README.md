@@ -4,13 +4,14 @@ Auditoría profesional de redes wifi para técnicos e instaladores, en español 
 
 No solo mide tu red: te dice qué está mal y cómo arreglarlo.
 
-## Qué hace la versión 0.1
+## Qué hace la versión 0.1.1
 
 - **Diagnóstico rápido** con puntuación y semáforo de estado.
 - **Escaneo wifi**: redes cercanas, señal, banda, canal, ancho y seguridad.
 - **Análisis de canales** 2.4 y 5 GHz con recomendación de canal óptimo.
 - **Conexión**: IP, puerta de enlace, DNS, latencia, pérdida de paquetes y velocidad de bajada.
-- **Dispositivos** en la red local, con puerta de enlace y equipo propio identificados.
+- **Localizador de dispositivos en la ventana principal**: encuentra e identifica todo lo conectado al wifi por IP, nombre, MAC, fabricante, tipo de equipo y servicios, con modo de localización por respuesta continua.
+- **Temas de color** elegibles en Ajustes.
 - **Seguridad**: WPS, cifrado débil, redes abiertas, SSID por defecto y redes con varios AP.
 - **Historial local** de auditorías.
 - **Reporte PDF** compartible con hallazgos y recomendaciones.
