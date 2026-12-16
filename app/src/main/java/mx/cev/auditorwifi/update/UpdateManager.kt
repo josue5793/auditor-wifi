@@ -1,0 +1,159 @@
+package mx.cev.auditorwifi.update
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import androidx.core.content.FileProvider
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import mx.cev.auditorwifi.BuildConfig
+import org.json.JSONObject
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+
+/**
+ * Protocolo de actualización desde GitHub Releases.
+ *
+ * 1. Consulta GET /repos/{owner}/{repo}/releases/latest en la API de GitHub.
+ * 2. Compara el tag (vX.Y.Z) contra BuildConfig.VERSION_NAME.
+ * 3. Si hay versión nueva, descarga automáticamente el asset .apk de la release
+ *    a la caché interna verificando tamaño cuando GitHub lo reporta.
+ * 4. Pide al usuario confirmar la instalación: Android no permite instalar
+ *    en silencio fuera de Google Play o de un dispositivo administrado, así
+ *    que el último toque siempre es del usuario.
+ */
+data class UpdateInfo(
+    val version: String,
+    val notes: String,
+    val apkUrl: String,
+    val apkName: String,
+    val sizeBytes: Long,
+    val releaseUrl: String,
+)
+
+sealed interface UpdateState {
+    data object Idle : UpdateState
+    data object Checking : UpdateState
+    data object UpToDate : UpdateState
+    data class Available(val info: UpdateInfo) : UpdateState
+    data class Downloading(val info: UpdateInfo, val percent: Int) : UpdateState
+    data class ReadyToInstall(val info: UpdateInfo, val file: File) : UpdateState
+    data class Error(val message: String) : UpdateState
+}
+
+class UpdateManager(private val context: Context) {
+    private val prefs = context.getSharedPreferences("updates", Context.MODE_PRIVATE)
+
+    var autoCheck: Boolean
+        get() = prefs.getBoolean("auto_check", true)
+        set(value) = prefs.edit().putBoolean("auto_check", value).apply()
+
+    var autoDownload: Boolean
+        get() = prefs.getBoolean("auto_download", true)
+        set(value) = prefs.edit().putBoolean("auto_download", value).apply()
+
+    suspend fun check(): UpdateInfo? = withContext(Dispatchers.IO) {
+        val url = URL("https://api.github.com/repos/${BuildConfig.GITHUB_OWNER}/${BuildConfig.GITHUB_REPO}/releases/latest")
+        val conn = url.openConnection() as HttpURLConnection
+        conn.connectTimeout = 8000
+        conn.readTimeout = 8000
+        conn.setRequestProperty("Accept", "application/vnd.github+json")
+        conn.setRequestProperty("User-Agent", "AuditorWifi/${BuildConfig.VERSION_NAME}")
+        if (conn.responseCode == 404) return@withContext null
+        if (conn.responseCode !in 200..299) error("GitHub respondió ${conn.responseCode}")
+        val json = JSONObject(conn.inputStream.bufferedReader().readText())
+        val tag = json.optString("tag_name").removePrefix("v")
+        if (!isNewer(tag, BuildConfig.VERSION_NAME)) return@withContext null
+        val assets = json.optJSONArray("assets") ?: return@withContext null
+        var apk: JSONObject? = null
+        for (i in 0 until assets.length()) {
+            val asset = assets.getJSONObject(i)
+            if (asset.optString("name").endsWith(".apk", true)) { apk = asset; break }
+        }
+        val asset = apk ?: return@withContext null
+        UpdateInfo(
+            version = tag,
+            notes = json.optString("body"),
+            apkUrl = asset.optString("browser_download_url"),
+            apkName = asset.optString("name"),
+            sizeBytes = asset.optLong("size"),
+            releaseUrl = json.optString("html_url"),
+        )
+    }
+
+    suspend fun download(info: UpdateInfo, onProgress: (Int) -> Unit): File = withContext(Dispatchers.IO) {
+        val dir = File(context.cacheDir, "updates").apply { mkdirs() }
+        val target = File(dir, info.apkName.ifBlank { "auditor-wifi-${info.version}.apk" })
+        if (target.exists() && info.sizeBytes > 0 && target.length() == info.sizeBytes) {
+            onProgress(100)
+            return@withContext target
+        }
+        val conn = URL(info.apkUrl).openConnection() as HttpURLConnection
+        conn.connectTimeout = 10000
+        conn.readTimeout = 30000
+        conn.instanceFollowRedirects = true
+        conn.setRequestProperty("User-Agent", "AuditorWifi/${BuildConfig.VERSION_NAME}")
+        if (conn.responseCode !in 200..299) error("Descarga falló: HTTP ${conn.responseCode}")
+        val total = if (info.sizeBytes > 0) info.sizeBytes else conn.contentLengthLong
+        val temp = File(dir, target.name + ".part")
+        var downloaded = 0L
+        conn.inputStream.use { input ->
+            temp.outputStream().use { output ->
+                val buffer = ByteArray(64 * 1024)
+                while (true) {
+                    val n = input.read(buffer)
+                    if (n <= 0) break
+                    output.write(buffer, 0, n)
+                    downloaded += n
+                    if (total > 0) onProgress((downloaded * 100 / total).toInt().coerceIn(0, 100))
+                }
+            }
+        }
+        if (info.sizeBytes > 0 && downloaded != info.sizeBytes) {
+            temp.delete()
+            error("La descarga quedó incompleta ($downloaded de ${info.sizeBytes} bytes).")
+        }
+        if (target.exists()) target.delete()
+        check(temp.renameTo(target)) { "No se pudo guardar la actualización." }
+        target
+    }
+
+    fun canInstall(): Boolean =
+        Build.VERSION.SDK_INT < 26 || context.packageManager.canRequestPackageInstalls()
+
+    fun requestInstallPermission() {
+        if (Build.VERSION.SDK_INT >= 26) {
+            val intent = Intent(
+                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                Uri.parse("package:${context.packageName}"),
+            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(intent)
+        }
+    }
+
+    fun install(file: File) {
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, "application/vnd.android.package-archive")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(intent)
+    }
+
+    companion object {
+        fun isNewer(candidate: String, current: String): Boolean {
+            fun parts(v: String) = v.substringBefore('-').split('.').map { it.toIntOrNull() ?: 0 }
+            val a = parts(candidate)
+            val b = parts(current)
+            for (i in 0 until maxOf(a.size, b.size)) {
+                val x = a.getOrElse(i) { 0 }
+                val y = b.getOrElse(i) { 0 }
+                if (x != y) return x > y
+            }
+            return false
+        }
+    }
+}

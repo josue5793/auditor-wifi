@@ -1,0 +1,655 @@
+package mx.cev.auditorwifi
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Devices
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Router
+import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.SignalCellularAlt
+import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import kotlinx.coroutines.launch
+import mx.cev.auditorwifi.core.AuditSnapshot
+import mx.cev.auditorwifi.core.AuditStorage
+import mx.cev.auditorwifi.core.ConnectionInfo
+import mx.cev.auditorwifi.core.Diagnosis
+import mx.cev.auditorwifi.core.Finding
+import mx.cev.auditorwifi.core.LanDevice
+import mx.cev.auditorwifi.core.NetworkEngine
+import mx.cev.auditorwifi.core.ProbeResult
+import mx.cev.auditorwifi.core.ReportPdf
+import mx.cev.auditorwifi.core.Severity
+import mx.cev.auditorwifi.core.WifiNetwork
+import mx.cev.auditorwifi.core.channelScores
+import mx.cev.auditorwifi.update.UpdateManager
+import mx.cev.auditorwifi.update.UpdateState
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+private val Bg = Color(0xFF0B1220)
+private val Surface = Color(0xFF16213A)
+private val Accent = Color(0xFF38BDF8)
+private val Green = Color(0xFF22C55E)
+private val Yellow = Color(0xFFFACC15)
+private val Red = Color(0xFFEF4444)
+
+enum class Tab(val label: String, val icon: ImageVector) {
+    INICIO("Inicio", Icons.Filled.Home),
+    ESCANEO("Escaneo", Icons.Filled.Wifi),
+    CONEXION("Conexión", Icons.Filled.SignalCellularAlt),
+    DISPOSITIVOS("Equipos", Icons.Filled.Devices),
+    SEGURIDAD("Seguridad", Icons.Filled.Security),
+    HISTORIAL("Historial", Icons.Filled.History),
+    AJUSTES("Ajustes", Icons.Filled.Settings),
+}
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContent {
+            MaterialTheme(
+                colorScheme = darkColorScheme(
+                    primary = Accent,
+                    background = Bg,
+                    surface = Surface,
+                    onBackground = Color(0xFFF8FAFC),
+                    onSurface = Color(0xFFF8FAFC),
+                )
+            ) { AuditorApp() }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AuditorApp() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val engine = remember { NetworkEngine(context) }
+    val storage = remember { AuditStorage(context) }
+    val updater = remember { UpdateManager(context) }
+
+    var tab by remember { mutableStateOf(Tab.INICIO) }
+    var loading by remember { mutableStateOf(false) }
+    var status by remember { mutableStateOf("Listo para auditar") }
+    var info by remember { mutableStateOf(ConnectionInfo()) }
+    var networks by remember { mutableStateOf<List<WifiNetwork>>(emptyList()) }
+    var devices by remember { mutableStateOf<List<LanDevice>>(emptyList()) }
+    var probe by remember { mutableStateOf<ProbeResult?>(null) }
+    var score by remember { mutableStateOf<Int?>(null) }
+    var findings by remember { mutableStateOf<List<Finding>>(emptyList()) }
+    var history by remember { mutableStateOf(storage.load()) }
+    var updateState by remember { mutableStateOf<UpdateState>(UpdateState.Idle) }
+    var autoCheck by remember { mutableStateOf(updater.autoCheck) }
+    var autoDownload by remember { mutableStateOf(updater.autoDownload) }
+
+    fun hasPermissions(): Boolean {
+        val location = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        val nearby = Build.VERSION.SDK_INT < 33 ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.NEARBY_WIFI_DEVICES) == PackageManager.PERMISSION_GRANTED
+        return location || nearby
+    }
+
+    suspend fun runAudit(save: Boolean = true) {
+        if (!engine.wifiEnabled) {
+            status = "El wifi está apagado. Enciéndelo y vuelve a intentar."
+            return
+        }
+        loading = true
+        try {
+            status = "Escaneando redes cercanas…"
+            info = engine.connectionInfo()
+            networks = engine.scan()
+            status = "Midiendo latencia y velocidad…"
+            probe = engine.probe(info.gateway)
+            status = "Buscando dispositivos en la red…"
+            devices = engine.discoverDevices(info)
+            val (s, f) = Diagnosis.evaluate(info, networks, probe, devices)
+            score = s
+            findings = f
+            status = "Auditoría completa"
+            if (save) {
+                val snapshot = AuditSnapshot(
+                    id = System.currentTimeMillis(),
+                    timestamp = System.currentTimeMillis(),
+                    ssid = info.ssid,
+                    score = s,
+                    summary = f.firstOrNull { it.severity == Severity.BAD || it.severity == Severity.WARN }?.title
+                        ?: "Sin problemas graves",
+                    findings = f,
+                    networksCount = networks.size,
+                    devicesCount = devices.size,
+                )
+                storage.save(snapshot)
+                history = storage.load()
+            }
+        } catch (e: Exception) {
+            status = "Error durante la auditoría: ${e.message}"
+        } finally {
+            loading = false
+        }
+    }
+
+    suspend fun checkUpdates(manual: Boolean = false) {
+        updateState = UpdateState.Checking
+        try {
+            val found = updater.check()
+            if (found == null) {
+                updateState = UpdateState.UpToDate
+                if (manual) status = "Ya tienes la última versión (${BuildConfig.VERSION_NAME})."
+            } else if (updater.autoDownload) {
+                updateState = UpdateState.Downloading(found, 0)
+                val file = updater.download(found) { pct -> updateState = UpdateState.Downloading(found, pct) }
+                updateState = UpdateState.ReadyToInstall(found, file)
+            } else {
+                updateState = UpdateState.Available(found)
+            }
+        } catch (e: Exception) {
+            updateState = UpdateState.Error(e.message ?: "No se pudo revisar actualizaciones.")
+        }
+    }
+
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { scope.launch { runAudit() } }
+
+    fun startAudit() {
+        if (hasPermissions()) scope.launch { runAudit() } else {
+            val perms = mutableListOf(Manifest.permission.ACCESS_FINE_LOCATION)
+            if (Build.VERSION.SDK_INT >= 33) perms += Manifest.permission.NEARBY_WIFI_DEVICES
+            permissionLauncher.launch(perms.toTypedArray())
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        info = engine.connectionInfo()
+        if (updater.autoCheck) checkUpdates()
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Auditor WiFi", fontWeight = FontWeight.Bold) },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = Bg),
+                actions = {
+                    IconButton(onClick = { startAudit() }, enabled = !loading) {
+                        Icon(Icons.Filled.Refresh, contentDescription = "Auditar")
+                    }
+                },
+            )
+        },
+        bottomBar = {
+            NavigationBar(containerColor = Surface) {
+                Tab.entries.forEach { item ->
+                    NavigationBarItem(
+                        selected = tab == item,
+                        onClick = { tab = item },
+                        icon = { Icon(item.icon, contentDescription = item.label) },
+                        label = { Text(item.label, fontSize = 10.sp) },
+                    )
+                }
+            }
+        },
+        containerColor = Bg,
+    ) { padding ->
+        Column(Modifier.fillMaxSize().padding(padding)) {
+            UpdateBanner(
+                state = updateState,
+                onDownload = { infoUpdate ->
+                    scope.launch {
+                        updateState = UpdateState.Downloading(infoUpdate, 0)
+                        runCatching {
+                            val file = updater.download(infoUpdate) { pct ->
+                                updateState = UpdateState.Downloading(infoUpdate, pct)
+                            }
+                            updateState = UpdateState.ReadyToInstall(infoUpdate, file)
+                        }.onFailure { updateState = UpdateState.Error(it.message ?: "Error de descarga") }
+                    }
+                },
+                onInstall = { file ->
+                    if (updater.canInstall()) updater.install(file) else updater.requestInstallPermission()
+                },
+                onDismiss = { updateState = UpdateState.Idle },
+            )
+            if (loading) {
+                LinearProgressIndicator(Modifier.fillMaxWidth())
+                Text(status, Modifier.padding(16.dp), color = Accent)
+            }
+            when (tab) {
+                Tab.INICIO -> HomeScreen(info, score, findings, status, loading, onAudit = { startAudit() },
+                    onPdf = {
+                        scope.launch {
+                            ReportPdf.createAndShare(context, info, score ?: 0, findings, networks, devices, probe)
+                        }
+                    })
+                Tab.ESCANEO -> ScanScreen(networks, info)
+                Tab.CONEXION -> ConnectionScreen(info, probe)
+                Tab.DISPOSITIVOS -> DevicesScreen(devices)
+                Tab.SEGURIDAD -> SecurityScreen(findings, networks, info)
+                Tab.HISTORIAL -> HistoryScreen(history, onClear = { storage.clear(); history = emptyList() })
+                Tab.AJUSTES -> SettingsScreen(
+                    autoCheck = autoCheck,
+                    autoDownload = autoDownload,
+                    updateState = updateState,
+                    onAutoCheck = { autoCheck = it; updater.autoCheck = it },
+                    onAutoDownload = { autoDownload = it; updater.autoDownload = it },
+                    onCheckNow = { scope.launch { checkUpdates(manual = true) } },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun UpdateBanner(
+    state: UpdateState,
+    onDownload: (mx.cev.auditorwifi.update.UpdateInfo) -> Unit,
+    onInstall: (java.io.File) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    when (state) {
+        is UpdateState.Available -> Card(
+            Modifier.fillMaxWidth().padding(12.dp),
+            colors = CardDefaults.cardColors(containerColor = Color(0xFF1E3A5F)),
+        ) {
+            Column(Modifier.padding(14.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Filled.SystemUpdate, contentDescription = null, tint = Accent)
+                    Spacer(Modifier.size(8.dp))
+                    Text("Actualización disponible: v${state.info.version}", fontWeight = FontWeight.Bold)
+                }
+                if (state.info.notes.isNotBlank()) Text(state.info.notes.take(300), fontSize = 13.sp)
+                Row {
+                    Button(onClick = { onDownload(state.info) }) { Text("Descargar") }
+                    Spacer(Modifier.size(8.dp))
+                    TextButton(onClick = onDismiss) { Text("Ahora no") }
+                }
+            }
+        }
+        is UpdateState.Downloading -> Card(
+            Modifier.fillMaxWidth().padding(12.dp),
+            colors = CardDefaults.cardColors(containerColor = Color(0xFF1E3A5F)),
+        ) {
+            Column(Modifier.padding(14.dp)) {
+                Text("Descargando actualización v${state.info.version}: ${state.percent} %", fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(8.dp))
+                LinearProgressIndicator(progress = { state.percent / 100f }, modifier = Modifier.fillMaxWidth())
+            }
+        }
+        is UpdateState.ReadyToInstall -> AlertDialog(
+            onDismissRequest = onDismiss,
+            title = { Text("Actualización lista") },
+            text = { Text("La versión ${state.info.version} ya se descargó desde GitHub. Android pide tu confirmación para instalarla.") },
+            confirmButton = { Button(onClick = { onInstall(state.file) }) { Text("Instalar") } },
+            dismissButton = { TextButton(onClick = onDismiss) { Text("Después") } },
+        )
+        is UpdateState.Error -> Card(
+            Modifier.fillMaxWidth().padding(12.dp),
+            colors = CardDefaults.cardColors(containerColor = Color(0xFF4A1F1F)),
+        ) {
+            Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Actualización: ${state.message}", Modifier.weight(1f), fontSize = 13.sp)
+                TextButton(onClick = onDismiss) { Text("Cerrar") }
+            }
+        }
+        else -> Unit
+    }
+}
+
+@Composable
+fun HomeScreen(
+    info: ConnectionInfo,
+    score: Int?,
+    findings: List<Finding>,
+    status: String,
+    loading: Boolean,
+    onAudit: () -> Unit,
+    onPdf: () -> Unit,
+) {
+    LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = Surface), shape = RoundedCornerShape(16.dp)) {
+                Column(Modifier.padding(18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(Icons.Filled.Router, contentDescription = null, tint = Accent, modifier = Modifier.size(40.dp))
+                    Text(info.ssid, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                    Text("Señal ${info.rssi} dBm · Enlace ${info.linkSpeedMbps} Mbps", color = Color.LightGray)
+                    Spacer(Modifier.height(12.dp))
+                    if (score != null) {
+                        val color = when { score >= 80 -> Green; score >= 55 -> Yellow; else -> Red }
+                        Text("$score/100", fontSize = 44.sp, fontWeight = FontWeight.ExtraBold, color = color)
+                        Text(
+                            when { score >= 80 -> "Red saludable"; score >= 55 -> "Red con observaciones"; else -> "Red con problemas" },
+                            color = color, fontWeight = FontWeight.Bold,
+                        )
+                    } else {
+                        Text(status, color = Color.LightGray)
+                    }
+                    Spacer(Modifier.height(14.dp))
+                    Button(onClick = onAudit, enabled = !loading, modifier = Modifier.fillMaxWidth()) {
+                        if (loading) CircularProgressIndicator(Modifier.size(18.dp), color = Color.White)
+                        else Text("Auditar esta red")
+                    }
+                    if (score != null) {
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedButton(onClick = onPdf, modifier = Modifier.fillMaxWidth()) {
+                            Icon(Icons.Filled.PictureAsPdf, contentDescription = null)
+                            Spacer(Modifier.size(8.dp))
+                            Text("Compartir reporte PDF")
+                        }
+                    }
+                }
+            }
+        }
+        items(findings) { FindingCard(it) }
+    }
+}
+
+@Composable
+fun FindingCard(finding: Finding) {
+    val color = when (finding.severity) {
+        Severity.OK -> Green
+        Severity.WARN -> Yellow
+        Severity.BAD -> Red
+        Severity.INFO -> Accent
+    }
+    Card(colors = CardDefaults.cardColors(containerColor = Surface), shape = RoundedCornerShape(12.dp)) {
+        Row(Modifier.padding(14.dp)) {
+            Box(Modifier.size(12.dp).background(color, RoundedCornerShape(6.dp)))
+            Spacer(Modifier.size(10.dp))
+            Column {
+                Text(finding.title, fontWeight = FontWeight.Bold)
+                Text(finding.detail, fontSize = 14.sp, color = Color.LightGray)
+                if (finding.recommendation.isNotBlank()) {
+                    Text(finding.recommendation, fontSize = 14.sp, color = Accent)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun ScanScreen(networks: List<WifiNetwork>, info: ConnectionInfo) {
+    LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        item { Text("Redes cercanas (${networks.size})", fontSize = 20.sp, fontWeight = FontWeight.Bold) }
+        item { ChannelChart(networks, "2.4 GHz") }
+        item { ChannelChart(networks, "5 GHz") }
+        if (networks.isEmpty()) item { Text("Pulsa Auditar para escanear. Android limita los escaneos seguidos; si no aparecen redes, espera unos segundos.", color = Color.LightGray) }
+        items(networks) { net ->
+            Card(colors = CardDefaults.cardColors(containerColor = Surface), shape = RoundedCornerShape(12.dp)) {
+                Column(Modifier.padding(14.dp)) {
+                    Row {
+                        Text(net.ssid, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                        if (net.bssid.equals(info.bssid, true)) Text("CONECTADA", color = Green, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    }
+                    Text("${net.band} · Canal ${net.channel} · ${net.channelWidthMhz} MHz · ${net.security}", color = Color.LightGray, fontSize = 13.sp)
+                    Text("${net.bssid} · ${net.rssi} dBm", color = Color.Gray, fontSize = 12.sp)
+                    Spacer(Modifier.height(6.dp))
+                    LinearProgressIndicator(
+                        progress = { net.qualityPercent / 100f },
+                        modifier = Modifier.fillMaxWidth(),
+                        color = if (net.rssi >= -67) Green else if (net.rssi >= -75) Yellow else Red,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun ChannelChart(networks: List<WifiNetwork>, band: String) {
+    val scores = channelScores(networks, band)
+    val best = scores.minByOrNull { it.value }
+    Card(colors = CardDefaults.cardColors(containerColor = Surface), shape = RoundedCornerShape(12.dp)) {
+        Column(Modifier.padding(14.dp)) {
+            Text("Saturación $band", fontWeight = FontWeight.Bold)
+            if (best != null) Text("Canal recomendado: ${best.key}", color = Green, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(8.dp))
+            val visible = if (band == "2.4 GHz") scores else scores.entries.sortedByDescending { it.value }.take(8).associate { it.key to it.value }
+            val max = (visible.values.maxOrNull() ?: 1).coerceAtLeast(1)
+            Canvas(Modifier.fillMaxWidth().height(90.dp)) {
+                val entries = visible.entries.sortedBy { it.key }
+                if (entries.isEmpty()) return@Canvas
+                val barWidth = size.width / entries.size
+                entries.forEachIndexed { index, entry ->
+                    val h = (entry.value.toFloat() / max) * (size.height - 18f)
+                    drawRect(
+                        color = if (entry.key == best?.key) Green else Accent,
+                        topLeft = Offset(index * barWidth + 3f, size.height - 18f - h),
+                        size = androidx.compose.ui.geometry.Size(barWidth - 6f, h.coerceAtLeast(2f)),
+                    )
+                }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                visible.keys.sorted().forEach { Text("$it", fontSize = 10.sp, color = Color.Gray) }
+            }
+        }
+    }
+}
+
+@Composable
+fun ConnectionScreen(info: ConnectionInfo, probe: ProbeResult?) {
+    LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        item { Text("Conexión actual", fontSize = 20.sp, fontWeight = FontWeight.Bold) }
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = Surface), shape = RoundedCornerShape(12.dp)) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    DataRow("Red", info.ssid)
+                    DataRow("BSSID", info.bssid)
+                    DataRow("IP", info.ip)
+                    DataRow("Puerta de enlace", info.gateway)
+                    DataRow("DNS", info.dns)
+                    DataRow("Máscara", info.netmask)
+                    DataRow("Servidor DHCP", info.dhcpServer)
+                    DataRow("Concesión DHCP", if (info.leaseSeconds > 0) "${info.leaseSeconds / 60} minutos" else "-")
+                    DataRow("Señal", "${info.rssi} dBm")
+                    DataRow("Velocidad de enlace", "${info.linkSpeedMbps} Mbps")
+                    DataRow("Frecuencia", "${info.frequency} MHz")
+                }
+            }
+        }
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = Surface), shape = RoundedCornerShape(12.dp)) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Mediciones", fontWeight = FontWeight.Bold)
+                    DataRow("Latencia puerta de enlace", probe?.gatewayLatencyMs?.let { "$it ms" } ?: "Sin medir")
+                    DataRow("Latencia internet", probe?.internetLatencyMs?.let { "$it ms" } ?: "Sin medir")
+                    DataRow("Pérdida de paquetes", probe?.packetLossPercent?.let { "$it %" } ?: "Sin medir")
+                    DataRow("Velocidad de bajada", probe?.downloadMbps?.let { "%.1f Mbps".format(it) } ?: "Sin medir")
+                    DataRow("Resolución DNS", probe?.dnsLatencyMs?.let { "$it ms" } ?: "Sin medir")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun DataRow(label: String, value: String) {
+    Row(Modifier.fillMaxWidth()) {
+        Text(label, color = Color.LightGray, modifier = Modifier.weight(1f))
+        Text(value, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
+fun DevicesScreen(devices: List<LanDevice>) {
+    LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        item { Text("Dispositivos en la red (${devices.size})", fontSize = 20.sp, fontWeight = FontWeight.Bold) }
+        if (devices.isEmpty()) item { Text("Pulsa Auditar para buscar equipos. Android puede ocultar algunas MAC; aun así verás IP y nombre cuando responda.", color = Color.LightGray) }
+        items(devices) { device ->
+            Card(colors = CardDefaults.cardColors(containerColor = Surface), shape = RoundedCornerShape(12.dp)) {
+                Column(Modifier.padding(14.dp)) {
+                    Row {
+                        Text(device.ip, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                        when {
+                            device.isGateway -> Text("PUERTA DE ENLACE", color = Accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            device.isSelf -> Text("ESTE TELÉFONO", color = Green, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    if (device.hostname.isNotBlank()) Text(device.hostname, color = Color.LightGray)
+                    if (device.mac.isNotBlank()) Text(device.mac, color = Color.Gray, fontSize = 12.sp)
+                    if (device.vendor.isNotBlank()) Text(device.vendor, color = Accent, fontSize = 13.sp)
+                    device.latencyMs?.let { Text("Respuesta: $it ms", color = Color.Gray, fontSize = 12.sp) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun SecurityScreen(findings: List<Finding>, networks: List<WifiNetwork>, info: ConnectionInfo) {
+    val security = remember(findings, networks, info) {
+        findings.filter {
+            it.title.contains("WPS", true) || it.title.contains("cifrado", true) ||
+                it.title.contains("abierta", true) || it.title.contains("defecto", true) ||
+                it.title.contains("varios AP", true)
+        }.ifEmpty { Diagnosis.securityFindings(networks, info) }
+    }
+    LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        item { Text("Auditoría de seguridad", fontSize = 20.sp, fontWeight = FontWeight.Bold) }
+        if (security.isEmpty()) item { Text("Pulsa Auditar para revisar cifrado, WPS y redes abiertas.", color = Color.LightGray) }
+        items(security) { FindingCard(it) }
+    }
+}
+
+@Composable
+fun HistoryScreen(history: List<AuditSnapshot>, onClear: () -> Unit) {
+    val format = remember { SimpleDateFormat("dd/MM/yyyy HH:mm", Locale("es", "MX")) }
+    LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        item {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Historial de auditorías", fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                if (history.isNotEmpty()) TextButton(onClick = onClear) { Text("Borrar") }
+            }
+        }
+        if (history.isEmpty()) item { Text("Todavía no hay auditorías guardadas.", color = Color.LightGray) }
+        items(history) { item ->
+            Card(colors = CardDefaults.cardColors(containerColor = Surface), shape = RoundedCornerShape(12.dp)) {
+                Column(Modifier.padding(14.dp)) {
+                    Row {
+                        Text(item.ssid, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                        Text("${item.score}/100", color = if (item.score >= 80) Green else if (item.score >= 55) Yellow else Red, fontWeight = FontWeight.Bold)
+                    }
+                    Text(format.format(Date(item.timestamp)), color = Color.Gray, fontSize = 12.sp)
+                    Text(item.summary, color = Color.LightGray)
+                    Text("${item.networksCount} redes · ${item.devicesCount} dispositivos", color = Color.Gray, fontSize = 12.sp)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun SettingsScreen(
+    autoCheck: Boolean,
+    autoDownload: Boolean,
+    updateState: UpdateState,
+    onAutoCheck: (Boolean) -> Unit,
+    onAutoDownload: (Boolean) -> Unit,
+    onCheckNow: () -> Unit,
+) {
+    LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item { Text("Ajustes", fontSize = 20.sp, fontWeight = FontWeight.Bold) }
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = Surface), shape = RoundedCornerShape(12.dp)) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("Actualizaciones desde GitHub", fontWeight = FontWeight.Bold)
+                    Text(
+                        "Versión instalada: ${BuildConfig.VERSION_NAME}. La app consulta las releases de github.com/${BuildConfig.GITHUB_OWNER}/${BuildConfig.GITHUB_REPO}, descarga el APK nuevo y te pide confirmar la instalación, como exige Android.",
+                        color = Color.LightGray, fontSize = 14.sp,
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Buscar actualizaciones al abrir", Modifier.weight(1f))
+                        Switch(checked = autoCheck, onCheckedChange = onAutoCheck)
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Descargar automáticamente", Modifier.weight(1f))
+                        Switch(checked = autoDownload, onCheckedChange = onAutoDownload)
+                    }
+                    Button(onClick = onCheckNow, enabled = updateState !is UpdateState.Checking, modifier = Modifier.fillMaxWidth()) {
+                        Icon(Icons.Filled.SystemUpdate, contentDescription = null)
+                        Spacer(Modifier.size(8.dp))
+                        Text(if (updateState is UpdateState.Checking) "Buscando…" else "Buscar actualización ahora")
+                    }
+                    if (updateState is UpdateState.UpToDate) Text("Ya tienes la última versión.", color = Green)
+                }
+            }
+        }
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = Surface), shape = RoundedCornerShape(12.dp)) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Privacidad", fontWeight = FontWeight.Bold)
+                    Text(
+                        "El escaneo wifi y el historial se quedan en tu teléfono. Solo se usa internet para medir velocidad, latencia y buscar actualizaciones en GitHub.",
+                        color = Color.LightGray, fontSize = 14.sp,
+                    )
+                    Text("Proyecto open source bajo licencia Apache 2.0.", color = Accent, fontSize = 14.sp)
+                }
+            }
+        }
+    }
+}
