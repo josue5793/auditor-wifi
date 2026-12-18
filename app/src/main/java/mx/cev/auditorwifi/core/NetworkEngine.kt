@@ -31,9 +31,14 @@ class NetworkEngine(context: Context) {
 
     val wifiEnabled: Boolean get() = wifi.isWifiEnabled
 
+    /** Resultado del escaneo; [stale] indica datos cacheados o timeout. */
+    data class ScanOutcome(val networks: List<WifiNetwork>, val stale: Boolean)
+
     @SuppressLint("MissingPermission")
-    suspend fun scan(): List<WifiNetwork> = withContext(Dispatchers.Main) {
-        val results = suspendCancellableCoroutine<List<ScanResult>> { cont ->
+    suspend fun scan(): ScanOutcome = withContext(Dispatchers.Main) {
+        var stale = false
+        val results = withTimeoutOrNull(15_000) {
+            suspendCancellableCoroutine<List<ScanResult>> { cont ->
             val receiver = object : BroadcastReceiver() {
                 override fun onReceive(c: Context, intent: Intent) {
                     runCatching { appContext.unregisterReceiver(this) }
@@ -50,11 +55,18 @@ class NetworkEngine(context: Context) {
             cont.invokeOnCancellation { runCatching { appContext.unregisterReceiver(receiver) } }
             val started = runCatching { wifi.startScan() }.getOrDefault(false)
             if (!started && cont.isActive) {
+                // Android limitó el escaneo (4 cada 2 min): resultados cacheados.
+                stale = true
                 runCatching { appContext.unregisterReceiver(receiver) }
                 cont.resume(runCatching { wifi.scanResults }.getOrDefault(emptyList()))
             }
+            }
+        } ?: run {
+            // Timeout: seguir con lo que haya, marcado como cacheado.
+            stale = true
+            runCatching { wifi.scanResults }.getOrDefault(emptyList())
         }
-        results.map { it.toNetwork() }.sortedByDescending { it.rssi }
+        ScanOutcome(results.map { it.toNetwork() }.sortedByDescending { it.rssi }, stale)
     }
 
     private fun ScanResult.toNetwork(): WifiNetwork {

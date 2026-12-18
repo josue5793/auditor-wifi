@@ -145,7 +145,7 @@ class UpdateManager(private val context: Context) {
 
     companion object {
         fun isNewer(candidate: String, current: String): Boolean {
-            fun parts(v: String) = v.substringBefore('-').split('.').map { it.toIntOrNull() ?: 0 }
+            fun parts(v: String) = v.trim().removePrefix("v").removePrefix("V").substringBefore('-').split('.').map { it.toIntOrNull() ?: 0 }
             val a = parts(candidate)
             val b = parts(current)
             for (i in 0 until maxOf(a.size, b.size)) {

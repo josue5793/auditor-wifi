@@ -176,8 +176,10 @@ fun AuditorApp(themeId: String, onThemeChange: (String) -> Unit) {
 
     fun hasPermissions(): Boolean {
         val location = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
-        val nearby = Build.VERSION.SDK_INT < 33 ||
-            ContextCompat.checkSelfPermission(context, Manifest.permission.NEARBY_WIFI_DEVICES) == PackageManager.PERMISSION_GRANTED
+        // Android 13+: basta NEARBY_WIFI_DEVICES (neverForLocation) o ubicación fina.
+        // Android 12 o menor: el escaneo wifi exige ubicación fina.
+        if (Build.VERSION.SDK_INT < 33) return location
+        val nearby = ContextCompat.checkSelfPermission(context, Manifest.permission.NEARBY_WIFI_DEVICES) == PackageManager.PERMISSION_GRANTED
         return location || nearby
     }
 
@@ -190,7 +192,11 @@ fun AuditorApp(themeId: String, onThemeChange: (String) -> Unit) {
         try {
             status = "Escaneando redes cercanas…"
             info = engine.connectionInfo()
-            networks = engine.scan()
+            val scanOutcome = engine.scan()
+            networks = scanOutcome.networks
+            if (scanOutcome.stale) {
+                status = "Android limitó el escaneo: las redes mostradas pueden ser de hace unos minutos. Espera unos segundos y reintenta para datos frescos."
+            }
             status = "Midiendo latencia y velocidad…"
             probe = engine.probe(info.gateway)
             status = "Buscando dispositivos en la red…"
@@ -205,8 +211,8 @@ fun AuditorApp(themeId: String, onThemeChange: (String) -> Unit) {
                     timestamp = System.currentTimeMillis(),
                     ssid = info.ssid,
                     score = s,
-                    summary = f.firstOrNull { it.severity == Severity.BAD || it.severity == Severity.WARN }?.title
-                        ?: "Sin problemas graves",
+                    summary = (f.firstOrNull { it.severity == Severity.BAD || it.severity == Severity.WARN }?.title
+                        ?: "Sin problemas graves") + if (scanOutcome.stale) " (escaneo cacheado)" else "",
                     findings = f,
                     networksCount = networks.size,
                     devicesCount = devices.size,
@@ -242,7 +248,11 @@ fun AuditorApp(themeId: String, onThemeChange: (String) -> Unit) {
 
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
-    ) { scope.launch { runAudit() } }
+    ) {
+        if (hasPermissions()) scope.launch { runAudit() } else {
+            status = "Sin permiso no puedo escanear redes wifi ni identificar el SSID. Concede el permiso de ubicación/dispositivos cercanos para auditar."
+        }
+    }
 
     fun startAudit() {
         if (hasPermissions()) scope.launch { runAudit() } else {
