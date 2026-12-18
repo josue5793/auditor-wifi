@@ -8,7 +8,7 @@ TOOLS=pathlib.Path.home()/'workspace/tools'
 JDK=next(TOOLS.glob('jdk-*')); BT=TOOLS/'android-sdk/build-tools/35.0.0'
 ANDROID_JAR=TOOLS/'android-sdk/platforms/android-35/android.jar'
 KOTLINC=TOOLS/'kotlinc/bin/kotlinc'
-APP_ID='mx.cev.auditorwifi'; VERSION_CODE='3'; VERSION_NAME='0.1.2'
+APP_ID='mx.cev.auditorwifi'; VERSION_CODE='4'; VERSION_NAME='0.1.3'
 AND='{http://schemas.android.com/apk/res/android}'
 def run(cmd,**kw):
     print('+',' '.join(str(c) for c in cmd)[:300],flush=True)

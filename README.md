@@ -4,7 +4,7 @@ Auditoría profesional de redes wifi para técnicos e instaladores, en español 
 
 No solo mide tu red: te dice qué está mal y cómo arreglarlo.
 
-## Qué hace la versión 0.1.2
+## Qué hace la versión 0.1.3
 
 - **Diagnóstico rápido** con puntuación y semáforo de estado.
 - **Escaneo wifi**: redes cercanas, señal, banda, canal, ancho y seguridad.
@@ -26,7 +26,7 @@ El escaneo y el historial se quedan en el teléfono. Internet solo se usa para m
 La versión más reciente está en
 [GitHub Releases](https://github.com/josue5793/auditor-wifi/releases/latest).
 Si tienes instalada la 0.1.0 o la 0.1.1, desinstálala una sola vez antes de
-instalar la 0.1.2: aquellas se firmaron con llaves temporales distintas.
+instalar la 0.1.3: aquellas se firmaron con llaves temporales distintas.
 Desde la 0.1.2 todas las versiones se firman con la misma llave y se
 instalan como actualización encima, sin desinstalar.
 
