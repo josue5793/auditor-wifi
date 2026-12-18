@@ -21,17 +21,28 @@ No solo mide tu red: te dice qué está mal y cómo arreglarlo.
 
 El escaneo y el historial se quedan en el teléfono. Internet solo se usa para medir latencia y velocidad y para consultar actualizaciones en GitHub.
 
+## Descargar
+
+La versión más reciente está en
+[GitHub Releases](https://github.com/josue5793/auditor-wifi/releases/latest).
+Si tienes instalada la 0.1.0 o la 0.1.1, desinstálala una sola vez antes de
+instalar la 0.1.2: aquellas se firmaron con llaves temporales distintas.
+Desde la 0.1.2 todas las versiones se firman con la misma llave y se
+instalan como actualización encima, sin desinstalar.
+
 ## Compilar
 
-Requisitos: JDK 17 y Android SDK 35.
+El APK se compila directamente en Linux con JDK 17, Android SDK 35,
+`aapt2`, `javac`, el compilador de Kotlin con plugin de Compose, `d8`,
+`zipalign` y `apksigner`, sin depender de Gradle ni de GitHub Actions.
 
 ```bash
-gradle assembleDebug
+python3 manual-build/resolve_deps.py   # descarga dependencias
+python3 manual-build/build_apk.py      # compila, alinea, firma y verifica
 ```
 
-El APK queda en `app/build/outputs/apk/debug/`.
-
-También hay un workflow de GitHub Actions que compila el APK en cada push y publica una release cuando se crea una etiqueta `vX.Y.Z`.
+El proceso completo, la firma y la verificación del certificado están
+documentados en [docs/COMPILACION-LINUX.md](docs/COMPILACION-LINUX.md).
 
 ## Actualizaciones
 
@@ -59,4 +70,9 @@ Apache License 2.0. Ver [LICENSE](LICENSE).
 
 ## Firma de actualizaciones
 
-Los APK de las releases se firman siempre con la misma clave guardada en los secretos de GitHub Actions (`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` y `ANDROID_KEY_PASSWORD`), para que Android acepte cada actualización sin conflicto de paquete.
+Los APK de las releases se firman siempre con el mismo keystore guardado
+(alias `auditor-wifi`, certificado SHA-256
+`5c58b4875a9c4c8ae50cd015a2c191233fb53be96d366cc20b2637ac2850bc7b`), para que
+Android acepte cada actualización sin conflicto de paquete. El keystore y su
+contraseña nunca se suben al repositorio; ver
+[docs/COMPILACION-LINUX.md](docs/COMPILACION-LINUX.md).
