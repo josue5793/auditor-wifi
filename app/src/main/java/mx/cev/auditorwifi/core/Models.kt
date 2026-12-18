@@ -28,6 +28,10 @@ data class ConnectionInfo(
     val netmask: String = "-",
     val dhcpServer: String = "-",
     val leaseSeconds: Int = 0,
+    /** Hay wifi pero Android no deja leer el SSID sin permiso (#7). */
+    val ssidHiddenByPermission: Boolean = false,
+    /** Prefijo de la subred (p. ej. 24 en /24), para el descubrimiento (#6). */
+    val prefixLength: Int = 24,
 )
 
 data class ProbeResult(
@@ -36,6 +40,9 @@ data class ProbeResult(
     val packetLossPercent: Int? = null,
     val downloadMbps: Double? = null,
     val dnsLatencyMs: Long? = null,
+    /** Variación de latencia a internet en ms (#8). */
+    val jitterMs: Long? = null,
+    val internetLatencyMinMs: Long? = null,
 )
 
 data class LanDevice(

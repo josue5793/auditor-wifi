@@ -1,6 +1,31 @@
 package mx.cev.auditorwifi.core
 
 object Diagnosis {
+    // Pesos del score (único lugar, #5): señal débil -15, muy débil -30;
+    // canal saturado -15, solapado 2.4 -10, ancho excesivo -5;
+    // latencia local alta -5, muy alta -15; internet >120 ms -10;
+    // pérdida <=10% -5, <=30% -15, >30% -25; jitter >30 ms -5;
+    // bajada <25 Mbps -5, <10 -15; DNS >300 ms -5;
+    // seguridad: abierta/WEP -40, WPA -15, WPS -10, SSID por defecto -10.
+    private const val PENALTY_OPEN_OR_WEP = 40
+    private const val PENALTY_WPA = 15
+    private const val PENALTY_WPS = 10
+    private const val PENALTY_DEFAULT_SSID = 10
+    private val DFS_CHANNELS_5GHZ = setOf(52, 56, 60, 64, 100, 104, 108, 112, 116, 120, 124, 128, 132, 136, 140, 144)
+
+    /** Puntos que resta la seguridad de la red actual (#5). */
+    fun securityPenalty(networks: List<WifiNetwork>, info: ConnectionInfo): Int {
+        val current = networks.firstOrNull { it.bssid.equals(info.bssid, true) } ?: return 0
+        var penalty = when (current.security) {
+            "Abierta", "WEP" -> PENALTY_OPEN_OR_WEP
+            "WPA" -> PENALTY_WPA
+            else -> 0
+        }
+        if (current.capabilities.contains("WPS", true)) penalty += PENALTY_WPS
+        val defaultNames = listOf("TP-LINK", "TELMEX", "IZZI", "TOTALPLAY", "MEGACABLE", "INFINITUM", "ARRIS", "HUAWEI")
+        if (defaultNames.any { current.ssid.uppercase().startsWith(it) }) penalty += PENALTY_DEFAULT_SSID
+        return penalty
+    }
     fun evaluate(
         info: ConnectionInfo,
         networks: List<WifiNetwork>,
@@ -10,6 +35,9 @@ object Diagnosis {
         val findings = mutableListOf<Finding>()
         var score = 100
 
+        if (info.ssidHiddenByPermission) {
+            findings += Finding(Severity.WARN, "Wifi conectado, SSID no visible", "Hay conexión wifi pero Android no permite leer el nombre de la red sin permiso.", "Concede el permiso de ubicación/dispositivos cercanos para auditar el SSID y el BSSID.")
+        }
         if (info.ssid == "Sin conexión") {
             findings += Finding(Severity.BAD, "Sin conexión wifi", "El teléfono no está conectado a una red wifi.", "Conéctate a la red que vas a auditar y repite el diagnóstico.")
             return 0 to findings
@@ -34,7 +62,8 @@ object Diagnosis {
                     Severity.WARN,
                     "Canal saturado en $band",
                     "Estás en el canal ${current.channel} con mucha competencia; el canal ${best.key} está más libre.",
-                    "Fija el AP en el canal ${best.key} en vez de dejarlo en automático.",
+                    "Fija el AP en el canal ${best.key} en vez de dejarlo en automático." +
+                        if (band == "5 GHz" && best.key in DFS_CHANNELS_5GHZ) " Ojo: es canal DFS; el AP puede tardar en arrancar o cambiar solo si detecta radar." else "",
                 )
             } else {
                 findings += Finding(Severity.OK, "Canal razonable", "El canal ${current.channel} de $band no muestra saturación grave.")
@@ -62,7 +91,15 @@ object Diagnosis {
                 else findings += Finding(Severity.OK, "Latencia a internet normal", "Respuesta de $ms ms.")
             }
             p.packetLossPercent?.let { loss ->
-                if (loss > 0) { score -= loss / 2; findings += Finding(Severity.BAD, "Pérdida de paquetes", "Se perdió $loss % de las pruebas.", "Revisa interferencia, señal y estabilidad de la línea.") }
+                when {
+                    loss <= 0 -> findings += Finding(Severity.OK, "Sin pérdida de paquetes", "Todas las pruebas a internet respondieron.")
+                    loss <= 10 -> { score -= 5; findings += Finding(Severity.WARN, "Pérdida leve de paquetes", "Se perdió $loss % de las pruebas.", "Revisa interferencia y señal; repite la medición.") }
+                    loss <= 30 -> { score -= 15; findings += Finding(Severity.BAD, "Pérdida de paquetes", "Se perdió $loss % de las pruebas.", "Revisa interferencia, señal y estabilidad de la línea.") }
+                    else -> { score -= 25; findings += Finding(Severity.BAD, "Pérdida grave de paquetes", "Se perdió $loss % de las pruebas.", "Revisa interferencia, señal, AP y estabilidad de la línea.") }
+                }
+            }
+            p.jitterMs?.let { jitter ->
+                if (jitter > 30) { score -= 5; findings += Finding(Severity.WARN, "Latencia inestable (jitter)", "La latencia varía unos $jitter ms entre pruebas.", "Afecta llamadas y videoconferencias; revisa saturación e interferencia.") }
             }
             p.downloadMbps?.let { mbps ->
                 findings += Finding(
@@ -80,7 +117,9 @@ object Diagnosis {
 
         val privateGateway = info.gateway.startsWith("192.168.") || info.gateway.startsWith("10.") ||
             Regex("^172\\.(1[6-9]|2\\d|3[01])\\.").containsMatchIn(info.gateway)
-        if (privateGateway && devices.count { it.vendor == "TP-Link" } >= 2) {
+        // Varios AP TP-Link en modo AP (típico en escuelas) no implican doble NAT:
+        // solo avisar si hay >=2 equipos identificados como router/AP además de la puerta.
+        if (privateGateway && devices.count { it.deviceType == "Router / punto de acceso" && !it.isGateway } >= 2) {
             findings += Finding(
                 Severity.INFO,
                 "Posible doble NAT o varios routers en cascada",
@@ -89,6 +128,7 @@ object Diagnosis {
             )
         }
 
+        score -= securityPenalty(networks, info)
         findings += securityFindings(networks, info)
         return score.coerceIn(0, 100) to findings
     }

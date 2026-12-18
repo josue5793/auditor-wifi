@@ -5,7 +5,10 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.wifi.ScanResult
+import android.net.wifi.WifiInfo
 import android.net.wifi.WifiManager
 import android.os.Build
 import kotlinx.coroutines.Dispatchers
@@ -14,13 +17,17 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.net.Inet4Address
 import java.net.URL
+import java.util.UUID
 import kotlin.coroutines.resume
 import kotlin.math.roundToInt
 import kotlin.system.measureTimeMillis
@@ -101,39 +108,89 @@ class NetworkEngine(context: Context) {
         )
     }
 
-    @SuppressLint("MissingPermission", "HardwareIds")
+    @SuppressLint("MissingPermission", "HardwareIds", "Deprecation")
     fun connectionInfo(): ConnectionInfo {
-        val info = wifi.connectionInfo
-        val dhcp = wifi.dhcpInfo
+        // #7: fuente moderna ConnectivityManager/LinkProperties; dhcpInfo solo fallback.
+        val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        val network = cm?.activeNetwork
+        val caps = network?.let { cm.getNetworkCapabilities(it) }
+        val link = network?.let { cm.getLinkProperties(it) }
+        val onWifi = caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+        val transportInfo = if (Build.VERSION.SDK_INT >= 31) caps?.transportInfo as? WifiInfo else null
+        @Suppress("DEPRECATION")
+        val legacy = runCatching { wifi.connectionInfo }.getOrNull()
+        val wifiInfo = transportInfo ?: legacy
+        @Suppress("DEPRECATION")
+        val dhcp = runCatching { wifi.dhcpInfo }.getOrNull()
+
+        val rawSsid = wifiInfo?.ssid?.trim('"')?.takeIf { it.isNotBlank() }
+        val ssidHidden = onWifi && (rawSsid == null || rawSsid == "<unknown ssid>")
+        val ipv4 = link?.linkAddresses?.firstOrNull { it.address is Inet4Address }
+        val gateway = link?.routes?.firstOrNull { it.isDefaultRoute && it.gateway is Inet4Address }
+            ?.gateway?.hostAddress?.takeIf { it != "0.0.0.0" }
+            ?: dhcp?.gateway?.takeIf { it != 0 }?.let { intToIp(it) } ?: "-"
+        val dns = link?.dnsServers?.mapNotNull { it.hostAddress }?.filter { it.contains('.') }
+            ?.joinToString(", ")?.ifBlank { null }
+            ?: listOfNotNull(dhcp?.dns1, dhcp?.dns2).filter { it != 0 }
+                .joinToString(", ") { intToIp(it) }.ifBlank { "-" }
+        val prefix = ipv4?.prefixLength
+            ?: dhcp?.netmask?.takeIf { it != 0 }?.let { Integer.bitCount(it) } ?: 24
         return ConnectionInfo(
-            ssid = info.ssid?.trim('"')?.takeIf { it.isNotBlank() && it != "<unknown ssid>" } ?: "Sin conexión",
-            bssid = info.bssid ?: "-",
-            rssi = info.rssi,
-            linkSpeedMbps = info.linkSpeed,
-            frequency = info.frequency,
-            ip = if (dhcp.ipAddress != 0) intToIp(dhcp.ipAddress) else intToIp(info.ipAddress),
-            gateway = intToIp(dhcp.gateway),
-            dns = listOf(dhcp.dns1, dhcp.dns2).filter { it != 0 }.joinToString(", ") { intToIp(it) }.ifBlank { "-" },
-            netmask = intToIp(dhcp.netmask),
-            dhcpServer = intToIp(dhcp.serverAddress),
-            leaseSeconds = dhcp.leaseDuration,
+            ssid = when {
+                ssidHidden -> "Wifi conectado (SSID no visible)"
+                rawSsid != null && rawSsid != "<unknown ssid>" -> rawSsid
+                else -> "Sin conexión"
+            },
+            bssid = wifiInfo?.bssid?.takeIf { it.isNotBlank() && it != "02:00:00:00:00:00" } ?: "-",
+            rssi = wifiInfo?.rssi ?: -100,
+            linkSpeedMbps = wifiInfo?.linkSpeed ?: 0,
+            frequency = wifiInfo?.frequency ?: 0,
+            ip = ipv4?.address?.hostAddress
+                ?: dhcp?.ipAddress?.takeIf { it != 0 }?.let { intToIp(it) }
+                ?: wifiInfo?.ipAddress?.takeIf { it != 0 }?.let { intToIp(it) } ?: "-",
+            gateway = gateway,
+            dns = dns,
+            netmask = dhcp?.netmask?.takeIf { it != 0 }?.let { intToIp(it) }
+                ?: prefixToNetmask(prefix),
+            dhcpServer = (if (Build.VERSION.SDK_INT >= 30) link?.dhcpServerAddress?.hostAddress else null)
+                ?: dhcp?.serverAddress?.takeIf { it != 0 }?.let { intToIp(it) } ?: "-",
+            leaseSeconds = dhcp?.leaseDuration ?: 0,
+            ssidHiddenByPermission = ssidHidden,
+            prefixLength = prefix,
         )
+    }
+
+    private fun prefixToNetmask(prefix: Int): String {
+        if (prefix !in 0..32) return "-"
+        val mask = if (prefix == 0) 0 else (-1 shl (32 - prefix))
+        return listOf(24, 16, 8, 0).joinToString(".") { ((mask ushr it) and 0xff).toString() }
     }
 
     suspend fun probe(gateway: String): ProbeResult = withContext(Dispatchers.IO) {
         val gatewayLat = tcpLatency(gateway, listOf(80, 443, 53)) ?: icmpLatency(gateway)
-        val internetSamples = (1..4).map { tcpLatency("1.1.1.1", listOf(443)) }
-        val ok = internetSamples.filterNotNull()
-        val loss = if (internetSamples.isEmpty()) null else ((internetSamples.size - ok.size) * 100 / internetSamples.size)
+        // #8: 10 muestras TCP; un timeout = 10% de pérdida, no 25%.
+        val internetSamples = (1..10).map { tcpLatency("1.1.1.1", listOf(443)) }
+        val ok = internetSamples.filterNotNull().sorted()
+        val loss = (internetSamples.size - ok.size) * 100 / internetSamples.size
+        val median = ok.getOrNull(ok.size / 2)
+        val jitter = if (ok.size >= 2) {
+            val ordered = internetSamples.filterNotNull()
+            ordered.zipWithNext { a, b -> kotlin.math.abs(b - a) }.average().toLong()
+        } else null
+        // Nombre aleatorio: evita la caché DNS (~0 ms engañoso).
         val dnsMs = runCatching {
-            measureTimeMillis { InetAddress.getByName("one.one.one.one") }
+            measureTimeMillis {
+                runCatching { InetAddress.getByName("auditor-${UUID.randomUUID()}.example.com") }
+            }
         }.getOrNull()
         ProbeResult(
             gatewayLatencyMs = gatewayLat,
-            internetLatencyMs = ok.minOrNull(),
+            internetLatencyMs = median,
             packetLossPercent = loss,
             downloadMbps = downloadSpeedMbps(),
             dnsLatencyMs = dnsMs,
+            jitterMs = jitter,
+            internetLatencyMinMs = ok.minOrNull(),
         )
     }
 
@@ -157,58 +214,119 @@ class NetworkEngine(context: Context) {
         if (reachable) (System.nanoTime() - start) / 1_000_000 else null
     }.getOrNull()
 
+    /** Prueba corta de bajada: hasta 25 MB u 8 s, sin contar el arranque TCP (#8). */
     private fun downloadSpeedMbps(): Double? = runCatching {
-        val bytes = 5_000_000
-        val conn = URL("https://speed.cloudflare.com/__down?bytes=$bytes").openConnection() as HttpURLConnection
+        val maxBytes = 25_000_000L
+        val conn = URL("https://speed.cloudflare.com/__down?bytes=$maxBytes").openConnection() as HttpURLConnection
         conn.connectTimeout = 5000
         conn.readTimeout = 15000
-        conn.setRequestProperty("User-Agent", "AuditorWifi/0.1")
+        conn.setRequestProperty("User-Agent", "AuditorWifi/0.2")
         val start = System.nanoTime()
         var read = 0L
+        var warmupBytes = 0L
+        var warmupNanos = 0L
         conn.inputStream.use { input ->
             val buffer = ByteArray(64 * 1024)
-            while (true) {
+            while (read < maxBytes) {
+                val elapsedMs = (System.nanoTime() - start) / 1_000_000
+                if (elapsedMs > 8_000) break
                 val n = input.read(buffer)
                 if (n <= 0) break
                 read += n
+                if (warmupNanos == 0L && elapsedMs >= 500) {
+                    warmupBytes = read
+                    warmupNanos = System.nanoTime()
+                }
             }
         }
-        val seconds = (System.nanoTime() - start) / 1_000_000_000.0
-        if (read > 0 && seconds > 0) (read * 8.0 / seconds / 1_000_000.0) else null
+        val end = System.nanoTime()
+        // Si hubo fase de calentamiento medible, la velocidad sale de ahí.
+        val measuredBytes = if (warmupNanos > 0 && read > warmupBytes) read - warmupBytes else read
+        val measuredSeconds = if (warmupNanos > 0 && read > warmupBytes) {
+            (end - warmupNanos) / 1_000_000_000.0
+        } else {
+            (end - start) / 1_000_000_000.0
+        }
+        if (measuredBytes > 0 && measuredSeconds > 0) {
+            measuredBytes * 8.0 / measuredSeconds / 1_000_000.0
+        } else null
     }.getOrNull()
 
+    /** Aviso si la subred es tan grande que el barrido se limitó (#6). */
+    var lastDiscoveryWarning: String? = null
+        private set
+
     suspend fun discoverDevices(info: ConnectionInfo): List<LanDevice> = withContext(Dispatchers.IO) {
-        val base = info.ip.substringBeforeLast('.', "")
-        if (base.isBlank() || info.ip == "0.0.0.0") return@withContext emptyList()
+        val ipLong = ipToLong(info.ip) ?: return@withContext emptyList()
+        val prefix = info.prefixLength.coerceIn(16, 30)
+        val hostBits = 32 - prefix
+        val network = ipLong and ((-1L shl hostBits) and 0xffffffffL)
+        var totalHosts = (1L shl hostBits) - 2
+        var firstHost = network + 1
+        lastDiscoveryWarning = null
+        // Tope razonable: máximo 1022 equipos (/22) centrados en nuestra /24.
+        if (totalHosts > 1022) {
+            lastDiscoveryWarning = "Red muy grande (/$prefix): se escaneó solo el bloque cercano a tu IP."
+            totalHosts = 1022
+            firstHost = (ipLong and 0xffffff00L) - 255
+            if (firstHost <= network) firstHost = network + 1
+        }
         val arp = readArpTable()
+        val semaphore = Semaphore(32)
         coroutineScope {
-            (1..254).map { host ->
+            (0 until totalHosts).map { offset ->
                 async {
-                    val ip = "$base.$host"
-                    val start = System.nanoTime()
-                    val reachable = runCatching { InetAddress.getByName(ip).isReachable(450) }.getOrDefault(false) ||
-                        tcpLatency(ip, listOf(80, 443, 22, 53, 8080)) != null
-                    if (!reachable && ip != info.ip && ip != info.gateway) return@async null
-                    val mac = arp[ip].orEmpty()
-                    val hostname = runCatching { InetAddress.getByName(ip).canonicalHostName }
-                        .getOrDefault("").takeIf { it != ip }.orEmpty()
-                    val vendor = vendorOf(mac)
-                    val services = if (reachable) probeServices(ip) else emptyList()
-                    LanDevice(
-                        ip = ip,
-                        hostname = hostname,
-                        mac = mac,
-                        vendor = vendor,
-                        latencyMs = (System.nanoTime() - start) / 1_000_000,
-                        isGateway = ip == info.gateway,
-                        isSelf = ip == info.ip,
-                        deviceType = deviceTypeOf(hostname, vendor, services, ip == info.gateway, ip == info.ip),
-                        services = services,
-                    )
+                    semaphore.withPermit {
+                        withTimeoutOrNull(10_000) {
+                            val ip = longToIp(firstHost + offset)
+                            val start = System.nanoTime()
+                            val reachable = runCatching {
+                                InetAddress.getByName(ip).isReachable(450)
+                            }.getOrDefault(false) ||
+                                tcpLatency(ip, listOf(80, 443, 22, 53, 8080)) != null
+                            if (!reachable && ip != info.ip && ip != info.gateway) {
+                                null
+                            } else {
+                                val mac = arp[ip].orEmpty()
+                                val hostname = runCatching { InetAddress.getByName(ip).canonicalHostName }
+                                    .getOrDefault("").takeIf { it != ip }.orEmpty()
+                                val vendor = vendorOf(mac)
+                                val services = if (reachable) probeServices(ip) else emptyList()
+                                LanDevice(
+                                    ip = ip,
+                                    hostname = hostname,
+                                    mac = mac,
+                                    vendor = vendor,
+                                    latencyMs = (System.nanoTime() - start) / 1_000_000,
+                                    isGateway = ip == info.gateway,
+                                    isSelf = ip == info.ip,
+                                    deviceType = deviceTypeOf(
+                                        hostname, vendor, services,
+                                        ip == info.gateway, ip == info.ip,
+                                    ),
+                                    services = services,
+                                )
+                            }
+                        }
+                    }
                 }
-            }.awaitAll().filterNotNull().sortedBy { it.ip.substringAfterLast('.').toIntOrNull() ?: 0 }
+            }.awaitAll().filterNotNull().sortedBy { ipToLong(it.ip) ?: 0L }
         }
     }
+
+    private fun ipToLong(ip: String): Long? {
+        val parts = ip.split('.')
+        if (parts.size != 4) return null
+        var value = 0L
+        for (part in parts) {
+            val octet = part.toLongOrNull()?.takeIf { it in 0..255 } ?: return null
+            value = (value shl 8) or octet
+        }
+        return value
+    }
+
+    private fun longToIp(value: Long): String =
+        listOf(24, 16, 8, 0).joinToString(".") { ((value ushr it) and 0xff).toString() }
 
     suspend fun pingOnce(ip: String): Long? = withContext(Dispatchers.IO) {
         icmpLatency(ip) ?: tcpLatency(ip, listOf(80, 443, 53, 22, 8080))

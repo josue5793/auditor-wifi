@@ -199,8 +199,9 @@ fun AuditorApp(themeId: String, onThemeChange: (String) -> Unit) {
             }
             status = "Midiendo latencia y velocidad…"
             probe = engine.probe(info.gateway)
-            status = "Buscando dispositivos en la red…"
+            status = "Escaneando tu red local para localizar dispositivos. Hazlo solo en redes propias o con permiso…"
             devices = engine.discoverDevices(info)
+            engine.lastDiscoveryWarning?.let { status = it }
             val (s, f) = Diagnosis.evaluate(info, networks, probe, devices)
             score = s
             findings = f
@@ -681,6 +682,7 @@ fun ConnectionScreen(info: ConnectionInfo, probe: ProbeResult?) {
                     DataRow("Latencia puerta de enlace", probe?.gatewayLatencyMs?.let { "$it ms" } ?: "Sin medir")
                     DataRow("Latencia internet", probe?.internetLatencyMs?.let { "$it ms" } ?: "Sin medir")
                     DataRow("Pérdida de paquetes", probe?.packetLossPercent?.let { "$it %" } ?: "Sin medir")
+                    DataRow("Jitter (variación)", probe?.jitterMs?.let { "$it ms" } ?: "Sin medir")
                     DataRow("Velocidad de bajada", probe?.downloadMbps?.let { "%.1f Mbps".format(it) } ?: "Sin medir")
                     DataRow("Resolución DNS", probe?.dnsLatencyMs?.let { "$it ms" } ?: "Sin medir")
                 }
