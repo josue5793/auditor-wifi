@@ -13,7 +13,7 @@ android {
         minSdk = 26
         targetSdk = 35
         versionCode = 7
-        versionName = "0.3.0-beta.1"
+        versionName = "0.3.0"
         buildConfigField("String", "GITHUB_OWNER", "\"josue5793\"")
         buildConfigField("String", "GITHUB_REPO", "\"auditor-wifi\"")
     }
