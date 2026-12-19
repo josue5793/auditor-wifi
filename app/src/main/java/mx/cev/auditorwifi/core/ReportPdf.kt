@@ -21,6 +21,7 @@ object ReportPdf {
         networks: List<WifiNetwork>,
         devices: List<LanDevice>,
         probe: ProbeResult?,
+        coverageWalk: CoverageWalk? = null,
     ) {
         val dir = File(context.filesDir, "reports").apply { mkdirs() }
         val file = File(dir, "auditoria-wifi-${System.currentTimeMillis()}.pdf")
@@ -77,6 +78,24 @@ object ReportPdf {
             if (finding.recommendation.isNotBlank()) line("    Recomendación: ${finding.recommendation}", smallPaint, 15f)
             y += 4f
         }
+        coverageWalk?.let { walk ->
+            y += 8f
+            line("Recorrido de cobertura por zonas", headPaint, 22f)
+            line("Red: ${walk.ssid} · ${walk.zones.size} zonas · ${walk.sampleCount} mediciones · Puntuación del recorrido: ${walk.score}/100", smallPaint, 15f)
+            walk.zones.forEach { zone ->
+                val stats = zone.averageRssi?.let {
+                    "promedio $it dBm, mínimo ${zone.minRssi} dBm, máximo ${zone.maxRssi} dBm"
+                } ?: "sin mediciones conectadas"
+                val latency = zone.averageLatencyMs?.let { ", latencia media a la puerta de enlace $it ms" } ?: ""
+                line("${zone.name}: ${zone.level.label} — $stats$latency (${zone.samples.size} mediciones, ${zone.disconnectedCount} sin conexión)", smallPaint, 15f)
+            }
+            if (walk.problemZones.isNotEmpty()) {
+                line("Zonas a atender: ${walk.problemZones.joinToString(", ") { it.name }}", smallPaint, 15f)
+            }
+            walk.roamingEvents.forEach { event ->
+                line("Cambio de AP en ${event.zoneName}: ${event.fromBssid} -> ${event.toBssid}", smallPaint, 15f)
+            }
+        }
         y += 8f
         line("Redes detectadas (${networks.size})", headPaint, 22f)
         networks.take(30).forEach { net ->
@@ -102,6 +121,20 @@ object ReportPdf {
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         context.startActivity(Intent.createChooser(intent, "Compartir reporte"))
+    }
+
+    /** PDF de un recorrido guardado, abierto desde el historial (#16). */
+    fun createAndShareCoverage(context: Context, walk: CoverageWalk) {
+        createAndShare(
+            context = context,
+            info = ConnectionInfo(ssid = walk.ssid),
+            score = walk.score,
+            findings = CoverageLogic.findings(walk),
+            networks = emptyList(),
+            devices = emptyList(),
+            probe = null,
+            coverageWalk = walk,
+        )
     }
 
     private fun wrap(text: String, paint: Paint, maxWidth: Float): List<String> {

@@ -13,7 +13,8 @@ No solo mide tu red: te dice qué está mal y cómo arreglarlo.
 - **Localizador de dispositivos en la ventana principal**: encuentra e identifica todo lo conectado al wifi por IP, nombre, MAC, fabricante, tipo de equipo y servicios, con modo de localización por respuesta continua.
 - **Temas de color** elegibles en Ajustes.
 - **Seguridad**: WPS, cifrado débil, redes abiertas, SSID por defecto y redes con varios AP.
-- **Historial local** de auditorías.
+- **Historial local** de auditorías y recorridos.
+- **Recorrido de cobertura por zonas**: camina el sitio, marca zonas (Sala, Patio, Aula 3) y obtén promedio/mínimo/máximo de señal, semáforo por zona, zonas a atender y cambios de AP (roaming). Funciona sin internet; ver [docs/RECORRIDO-COBERTURA.md](docs/RECORRIDO-COBERTURA.md).
 - **Reporte PDF** compartible con hallazgos y recomendaciones.
 - **Actualizaciones desde GitHub Releases**: la app detecta la versión nueva, la descarga sola y pide confirmación para instalar, como exige Android.
 
@@ -32,9 +33,20 @@ instalan como actualización encima, sin desinstalar.
 
 ## Compilar
 
-El APK se compila directamente en Linux con JDK 17, Android SDK 35,
-`aapt2`, `javac`, el compilador de Kotlin con plugin de Compose, `d8`,
-`zipalign` y `apksigner`, sin depender de Gradle ni de GitHub Actions.
+Con el Gradle Wrapper incluido no necesitas Gradle instalado; solo JDK 17
+y Android SDK 35:
+
+```bash
+./gradlew testDebugUnitTest lintDebug   # pruebas y lint
+./gradlew assembleDebug                 # APK de depuración
+```
+
+CI corre pruebas unitarias y lint en cada push/PR y compila el APK;
+las releases firmadas salen de los tags `v*`.
+
+Alternativa sin Gradle: el APK también se compila directamente en Linux
+con JDK 17, Android SDK 35, `aapt2`, `javac`, el compilador de Kotlin con
+plugin de Compose, `d8`, `zipalign` y `apksigner`.
 
 ```bash
 python3 manual-build/resolve_deps.py   # descarga dependencias

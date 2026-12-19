@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Route
 import androidx.compose.material.icons.filled.Router
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Settings
@@ -49,6 +50,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -76,9 +78,17 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import mx.cev.auditorwifi.core.AuditSnapshot
 import mx.cev.auditorwifi.core.AuditStorage
 import mx.cev.auditorwifi.core.ConnectionInfo
+import mx.cev.auditorwifi.core.CoverageLevel
+import mx.cev.auditorwifi.core.CoverageLogic
+import mx.cev.auditorwifi.core.CoverageSample
+import mx.cev.auditorwifi.core.CoverageStorage
+import mx.cev.auditorwifi.core.CoverageWalk
+import mx.cev.auditorwifi.core.CoverageZone
+import mx.cev.auditorwifi.core.RoamingEvent
 import mx.cev.auditorwifi.core.Diagnosis
 import mx.cev.auditorwifi.core.Finding
 import mx.cev.auditorwifi.core.LanDevice
@@ -109,6 +119,7 @@ enum class Tab(val label: String, val icon: ImageVector) {
     CONEXION("Conexión", Icons.Filled.SignalCellularAlt),
     DISPOSITIVOS("Equipos", Icons.Filled.Devices),
     SEGURIDAD("Seguridad", Icons.Filled.Security),
+    RECORRIDO("Recorrido", Icons.Filled.Route),
     HISTORIAL("Historial", Icons.Filled.History),
     AJUSTES("Ajustes", Icons.Filled.Settings),
 }
@@ -158,6 +169,7 @@ fun AuditorApp(themeId: String, onThemeChange: (String) -> Unit) {
     val scope = rememberCoroutineScope()
     val engine = remember { NetworkEngine(context) }
     val storage = remember { AuditStorage(context) }
+    val coverageStorage = remember { CoverageStorage(context) }
     val updater = remember { UpdateManager(context) }
 
     var tab by remember { mutableStateOf(Tab.INICIO) }
@@ -170,6 +182,16 @@ fun AuditorApp(themeId: String, onThemeChange: (String) -> Unit) {
     var score by remember { mutableStateOf<Int?>(null) }
     var findings by remember { mutableStateOf<List<Finding>>(emptyList()) }
     var history by remember { mutableStateOf(storage.load()) }
+    var walks by remember { mutableStateOf(coverageStorage.load()) }
+    var latestWalk by remember { mutableStateOf<CoverageWalk?>(walks.firstOrNull()) }
+    var walkRunning by remember { mutableStateOf(false) }
+    var walkSsid by remember { mutableStateOf("") }
+    var walkZoneName by remember { mutableStateOf("Zona 1") }
+    var walkZones by remember { mutableStateOf<List<CoverageZone>>(emptyList()) }
+    var walkSamples by remember { mutableStateOf<List<CoverageSample>>(emptyList()) }
+    var walkRoaming by remember { mutableStateOf<List<RoamingEvent>>(emptyList()) }
+    var lastWalkSample by remember { mutableStateOf<CoverageSample?>(null) }
+    var pendingWalk by remember { mutableStateOf(false) }
     var updateState by remember { mutableStateOf<UpdateState>(UpdateState.Idle) }
     var autoCheck by remember { mutableStateOf(updater.autoCheck) }
     var autoDownload by remember { mutableStateOf(updater.autoDownload) }
@@ -228,6 +250,73 @@ fun AuditorApp(themeId: String, onThemeChange: (String) -> Unit) {
         }
     }
 
+    fun startWalk() {
+        if (!engine.wifiEnabled) {
+            status = "El wifi está apagado. Enciéndelo y vuelve a intentar el recorrido."
+            return
+        }
+        info = engine.connectionInfo()
+        walkSsid = if (info.ssid == "Sin conexión") "" else info.ssid
+        walkZones = emptyList()
+        walkSamples = emptyList()
+        walkRoaming = emptyList()
+        lastWalkSample = null
+        walkZoneName = "Zona 1"
+        walkRunning = true
+        tab = Tab.RECORRIDO
+        status = "Recorrido en curso: camina a la primera zona, espera unos segundos y guárdala con su nombre."
+    }
+
+    fun saveCurrentZone(): Boolean {
+        if (walkSamples.isEmpty()) {
+            status = "Espera a que se tomen mediciones en esta zona antes de guardarla."
+            return false
+        }
+        val zone = CoverageZone(
+            name = walkZoneName.trim().ifBlank { "Zona ${walkZones.size + 1}" },
+            samples = walkSamples,
+        )
+        walkZones = walkZones + zone
+        walkSamples = emptyList()
+        walkZoneName = "Zona ${walkZones.size + 1}"
+        status = "Zona ${zone.name} guardada (${zone.level.label}). Camina a la siguiente zona."
+        return true
+    }
+
+    fun finishWalk() {
+        if (walkSamples.isNotEmpty()) saveCurrentZone()
+        if (walkZones.isEmpty()) {
+            status = "Marca al menos una zona antes de terminar el recorrido."
+            return
+        }
+        val walk = CoverageWalk(
+            id = System.currentTimeMillis(),
+            timestamp = System.currentTimeMillis(),
+            ssid = walkSsid.ifBlank { info.ssid },
+            zones = walkZones,
+            roamingEvents = walkRoaming,
+        )
+        coverageStorage.save(walk)
+        walks = coverageStorage.load()
+        latestWalk = walk
+        walkRunning = false
+        status = if (walk.zones.size < 3) {
+            "Recorrido guardado con ${walk.zones.size} zona(s). Para localizar puntos muertos conviene marcar al menos 3."
+        } else {
+            "Recorrido guardado: ${walk.zones.size} zonas, ${walk.problemZones.size} a atender. Está en Historial y puede ir en el PDF."
+        }
+    }
+
+    fun cancelWalk() {
+        walkRunning = false
+        walkZones = emptyList()
+        walkSamples = emptyList()
+        walkRoaming = emptyList()
+        lastWalkSample = null
+        walkZoneName = "Zona 1"
+        status = "Recorrido cancelado sin guardar."
+    }
+
     suspend fun checkUpdates(manual: Boolean = false) {
         updateState = UpdateState.Checking
         try {
@@ -250,22 +339,61 @@ fun AuditorApp(themeId: String, onThemeChange: (String) -> Unit) {
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) {
-        if (hasPermissions()) scope.launch { runAudit() } else {
+        if (hasPermissions()) {
+            if (pendingWalk) {
+                pendingWalk = false
+                startWalk()
+            } else scope.launch { runAudit() }
+        } else {
+            pendingWalk = false
             status = "Sin permiso no puedo escanear redes wifi ni identificar el SSID. Concede el permiso de ubicación/dispositivos cercanos para auditar."
         }
     }
 
-    fun startAudit() {
-        if (hasPermissions()) scope.launch { runAudit() } else {
-            val perms = mutableListOf(Manifest.permission.ACCESS_FINE_LOCATION)
-            if (Build.VERSION.SDK_INT >= 33) perms += Manifest.permission.NEARBY_WIFI_DEVICES
-            permissionLauncher.launch(perms.toTypedArray())
+    fun requestPermissions() {
+        val perms = mutableListOf(Manifest.permission.ACCESS_FINE_LOCATION)
+        if (Build.VERSION.SDK_INT >= 33) perms += Manifest.permission.NEARBY_WIFI_DEVICES
+        permissionLauncher.launch(perms.toTypedArray())
+    }
+
+    fun startWalkRequest() {
+        if (hasPermissions()) startWalk() else {
+            pendingWalk = true
+            requestPermissions()
         }
+    }
+
+    fun startAudit() {
+        if (hasPermissions()) scope.launch { runAudit() } else requestPermissions()
     }
 
     LaunchedEffect(Unit) {
         info = engine.connectionInfo()
         if (updater.autoCheck) checkUpdates()
+    }
+
+    // Recorrido (#16): mide la conexión activa cada 2 s, sin escaneo
+    // completo (Android lo limita) y sin internet; latencia LAN cada ~10 s.
+    LaunchedEffect(walkRunning) {
+        if (!walkRunning) return@LaunchedEffect
+        var tick = 0
+        while (walkRunning) {
+            val currentInfo = engine.connectionInfo()
+            info = currentInfo
+            val latency = if (tick % 5 == 0) {
+                withTimeoutOrNull(900) { engine.quickGatewayLatency(currentInfo.gateway) }
+            } else null
+            val sample = engine.coverageSample(latency)
+            CoverageLogic.roamingBetween(lastWalkSample, sample, walkZoneName)?.let { event ->
+                walkRoaming = walkRoaming + event
+                status = "Cambio de AP detectado en ${event.zoneName}: ${event.fromBssid} -> ${event.toBssid}"
+            }
+            if (sample.connected && walkSsid.isBlank()) walkSsid = sample.ssid
+            walkSamples = walkSamples + sample
+            lastWalkSample = sample
+            tick++
+            delay(2000)
+        }
     }
 
     Scaffold(
@@ -321,14 +449,35 @@ fun AuditorApp(themeId: String, onThemeChange: (String) -> Unit) {
                 Tab.INICIO -> HomeScreen(info, score, findings, devices, status, loading, engine, onAudit = { startAudit() },
                     onPdf = {
                         scope.launch {
-                            ReportPdf.createAndShare(context, info, score ?: 0, findings, networks, devices, probe)
+                            ReportPdf.createAndShare(context, info, score ?: 0, findings, networks, devices, probe, latestWalk?.takeIf { it.ssid == info.ssid })
                         }
                     })
                 Tab.ESCANEO -> ScanScreen(networks, info)
                 Tab.CONEXION -> ConnectionScreen(info, probe)
                 Tab.DISPOSITIVOS -> DevicesScreen(devices)
                 Tab.SEGURIDAD -> SecurityScreen(findings, networks, info)
-                Tab.HISTORIAL -> HistoryScreen(history, onClear = { storage.clear(); history = emptyList() })
+                Tab.RECORRIDO -> CoverageScreen(
+                    running = walkRunning,
+                    ssid = walkSsid.ifBlank { info.ssid },
+                    zoneName = walkZoneName,
+                    onZoneNameChange = { walkZoneName = it },
+                    currentSamples = walkSamples,
+                    zones = walkZones,
+                    roaming = walkRoaming,
+                    lastSample = lastWalkSample,
+                    status = status,
+                    onStart = { startWalkRequest() },
+                    onSaveZone = { saveCurrentZone() },
+                    onFinish = { finishWalk() },
+                    onCancel = { cancelWalk() },
+                )
+                Tab.HISTORIAL -> HistoryScreen(
+                    history = history,
+                    walks = walks,
+                    onClear = { storage.clear(); history = emptyList() },
+                    onClearWalks = { coverageStorage.clear(); walks = emptyList(); latestWalk = null },
+                    onShareWalk = { walk -> scope.launch { ReportPdf.createAndShareCoverage(context, walk) } },
+                )
                 Tab.AJUSTES -> SettingsScreen(
                     autoCheck = autoCheck,
                     autoDownload = autoDownload,
@@ -742,10 +891,207 @@ fun SecurityScreen(findings: List<Finding>, networks: List<WifiNetwork>, info: C
     }
 }
 
+
 @Composable
-fun HistoryScreen(history: List<AuditSnapshot>, onClear: () -> Unit) {
-    val format = remember { SimpleDateFormat("dd/MM/yyyy HH:mm", Locale("es", "MX")) }
+fun CoverageScreen(
+    running: Boolean,
+    ssid: String,
+    zoneName: String,
+    onZoneNameChange: (String) -> Unit,
+    currentSamples: List<CoverageSample>,
+    zones: List<CoverageZone>,
+    roaming: List<RoamingEvent>,
+    lastSample: CoverageSample?,
+    status: String,
+    onStart: () -> Unit,
+    onSaveZone: () -> Unit,
+    onFinish: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    val currentZone = CoverageZone(zoneName.ifBlank { "Zona actual" }, currentSamples)
+    val problemZones = CoverageLogic.problemZones(zones)
     LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        item { Text("Recorrido de cobertura", fontSize = 20.sp, fontWeight = FontWeight.Bold) }
+        item {
+            Text(
+                "Camina por el sitio y marca cada zona (Sala, Patio, Aula 3). La app mide la conexión activa cada 2 segundos, sin escaneo completo y sin internet, para respetar los límites de Android.",
+                color = Color.LightGray, fontSize = 14.sp,
+            )
+        }
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = Surface), shape = RoundedCornerShape(16.dp)) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Red: $ssid", fontWeight = FontWeight.Bold)
+                    if (running) {
+                        val sample = lastSample
+                        Text(
+                            when {
+                                sample == null -> "Tomando la primera medición…"
+                                !sample.connected -> "Sin conexión wifi en este punto"
+                                else -> "Señal actual: ${sample.rssi} dBm · ${sample.band} · Canal ${sample.channel} · Enlace ${sample.linkSpeedMbps} Mbps"
+                            },
+                            color = when {
+                                sample?.connected != true -> Red
+                                (sample.rssi ?: -100) >= -67 -> Green
+                                (sample.rssi ?: -100) >= -75 -> Yellow
+                                else -> Red
+                            },
+                            fontWeight = FontWeight.Bold,
+                        )
+                        if (sample?.connected == true) {
+                            Text("AP actual: ${sample.bssid}", color = Color.LightGray, fontSize = 13.sp)
+                        }
+                        Text(
+                            "Zona actual: ${currentSamples.size} mediciones" +
+                                (currentZone.averageRssi?.let { " · promedio $it dBm · mínimo ${currentZone.minRssi} · máximo ${currentZone.maxRssi}" } ?: "") +
+                                (currentZone.averageLatencyMs?.let { " · latencia media $it ms" } ?: ""),
+                            color = Color.LightGray, fontSize = 13.sp,
+                        )
+                        OutlinedTextField(
+                            value = zoneName,
+                            onValueChange = onZoneNameChange,
+                            label = { Text("Nombre de la zona") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Button(onClick = onSaveZone, enabled = currentSamples.isNotEmpty(), modifier = Modifier.fillMaxWidth()) {
+                            Text("Guardar zona y seguir caminando")
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Button(
+                                onClick = onFinish,
+                                enabled = zones.isNotEmpty() || currentSamples.isNotEmpty(),
+                                modifier = Modifier.weight(1f),
+                            ) { Text("Terminar y guardar") }
+                            OutlinedButton(onClick = onCancel, modifier = Modifier.weight(1f)) {
+                                Text("Cancelar")
+                            }
+                        }
+                        Text(status, color = Accent, fontSize = 13.sp)
+                    } else {
+                        Text(
+                            "Al llegar a cada punto, espera unos segundos para juntar mediciones y guarda la zona con su nombre. Marca al menos 3 zonas para localizar puntos muertos.",
+                            color = Color.LightGray, fontSize = 14.sp,
+                        )
+                        Button(onClick = onStart, modifier = Modifier.fillMaxWidth()) {
+                            Icon(Icons.Filled.Route, contentDescription = null)
+                            Spacer(Modifier.size(8.dp))
+                            Text("Iniciar recorrido")
+                        }
+                        if (zones.isNotEmpty()) {
+                            Text("Último recorrido en pantalla: ${zones.size} zonas · ${problemZones.size} a atender", color = Accent, fontSize = 13.sp)
+                        }
+                    }
+                }
+            }
+        }
+        if (problemZones.isNotEmpty()) {
+            item {
+                Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF4A1F1F)), shape = RoundedCornerShape(12.dp)) {
+                    Column(Modifier.padding(14.dp)) {
+                        Text("Zonas a atender", fontWeight = FontWeight.Bold, color = Red)
+                        Text(problemZones.joinToString(", ") { "${it.name} (${it.level.label})" }, color = Color.LightGray)
+                    }
+                }
+            }
+        }
+        items(zones) { zone -> CoverageZoneCard(zone) }
+        if (roaming.isNotEmpty()) {
+            item { Text("Cambios de AP (roaming)", fontWeight = FontWeight.Bold, fontSize = 16.sp) }
+            items(roaming) { event ->
+                Card(colors = CardDefaults.cardColors(containerColor = Surface), shape = RoundedCornerShape(12.dp)) {
+                    Column(Modifier.padding(14.dp)) {
+                        Text(event.zoneName, fontWeight = FontWeight.Bold)
+                        Text("${event.fromBssid} -> ${event.toBssid}", color = Color.LightGray, fontSize = 13.sp)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun CoverageZoneCard(zone: CoverageZone) {
+    val color = when (zone.level) {
+        CoverageLevel.BUENA -> Green
+        CoverageLevel.REGULAR -> Yellow
+        CoverageLevel.DEBIL -> Color(0xFFF97316)
+        CoverageLevel.SIN_COBERTURA -> Red
+    }
+    Card(colors = CardDefaults.cardColors(containerColor = Surface), shape = RoundedCornerShape(12.dp)) {
+        Row(Modifier.padding(14.dp)) {
+            Box(Modifier.size(12.dp).background(color, RoundedCornerShape(6.dp)))
+            Spacer(Modifier.size(10.dp))
+            Column {
+                Row {
+                    Text(zone.name, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                    Text(zone.level.label.uppercase(), color = color, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                }
+                Text(
+                    zone.averageRssi?.let {
+                        "Promedio $it dBm · Mínimo ${zone.minRssi} dBm · Máximo ${zone.maxRssi} dBm"
+                    } ?: "Sin mediciones conectadas",
+                    color = Color.LightGray, fontSize = 13.sp,
+                )
+                Text(
+                    "${zone.samples.size} mediciones · ${zone.disconnectedCount} sin conexión" +
+                        (zone.averageLatencyMs?.let { " · Latencia media $it ms" } ?: ""),
+                    color = Color.Gray, fontSize = 12.sp,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun HistoryScreen(
+    history: List<AuditSnapshot>,
+    walks: List<CoverageWalk>,
+    onClear: () -> Unit,
+    onClearWalks: () -> Unit,
+    onShareWalk: (CoverageWalk) -> Unit,
+) {
+    val format = remember { SimpleDateFormat("dd/MM/yyyy HH:mm", Locale("es", "MX")) }
+    var expandedWalkId by remember { mutableStateOf<Long?>(null) }
+    LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        item {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Recorridos de cobertura", fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                if (walks.isNotEmpty()) TextButton(onClick = onClearWalks) { Text("Borrar") }
+            }
+        }
+        if (walks.isEmpty()) item { Text("Todavía no hay recorridos guardados. Haz uno en la pestaña Recorrido.", color = Color.LightGray) }
+        items(walks) { walk ->
+            Card(colors = CardDefaults.cardColors(containerColor = Surface), shape = RoundedCornerShape(12.dp)) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row {
+                        Text(walk.ssid, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                        Text("${walk.score}/100", color = if (walk.score >= 80) Green else if (walk.score >= 55) Yellow else Red, fontWeight = FontWeight.Bold)
+                    }
+                    Text(format.format(Date(walk.timestamp)), color = Color.Gray, fontSize = 12.sp)
+                    Text(
+                        "${walk.zones.size} zonas · ${walk.sampleCount} mediciones · ${walk.problemZones.size} a atender · ${walk.roamingEvents.size} cambios de AP",
+                        color = Color.LightGray,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { expandedWalkId = if (expandedWalkId == walk.id) null else walk.id }) {
+                            Text(if (expandedWalkId == walk.id) "Ocultar zonas" else "Ver zonas")
+                        }
+                        OutlinedButton(onClick = { onShareWalk(walk) }) {
+                            Icon(Icons.Filled.PictureAsPdf, contentDescription = null)
+                            Spacer(Modifier.size(6.dp))
+                            Text("PDF")
+                        }
+                    }
+                    if (expandedWalkId == walk.id) {
+                        walk.zones.forEach { zone -> CoverageZoneCard(zone) }
+                        walk.roamingEvents.forEach { event ->
+                            Text("Cambio de AP en ${event.zoneName}: ${event.fromBssid} -> ${event.toBssid}", color = Color.LightGray, fontSize = 13.sp)
+                        }
+                    }
+                }
+            }
+        }
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Historial de auditorías", fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))

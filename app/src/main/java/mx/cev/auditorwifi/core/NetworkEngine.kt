@@ -332,6 +332,31 @@ class NetworkEngine(context: Context) {
         icmpLatency(ip) ?: tcpLatency(ip, listOf(80, 443, 53, 22, 8080))
     }
 
+    /**
+     * Latencia corta a la puerta de enlace para el recorrido (#16).
+     * Solo red local: no usa internet. Null si no responde rápido.
+     */
+    suspend fun quickGatewayLatency(gateway: String): Long? = withContext(Dispatchers.IO) {
+        tcpLatency(gateway, listOf(53, 80))
+    }
+
+    /** Medición instantánea de la conexión activa para el recorrido (#16). */
+    fun coverageSample(gatewayLatencyMs: Long? = null): CoverageSample {
+        val info = connectionInfo()
+        val connected = info.ssid != "Sin conexión" && info.rssi > -100
+        return CoverageSample(
+            timestamp = System.currentTimeMillis(),
+            connected = connected,
+            rssi = if (connected) info.rssi else null,
+            ssid = if (connected) info.ssid else "",
+            bssid = info.bssid,
+            band = if (info.frequency > 0) bandOf(info.frequency) else "",
+            channel = if (info.frequency > 0) frequencyToChannel(info.frequency) else 0,
+            linkSpeedMbps = info.linkSpeedMbps,
+            gatewayLatencyMs = gatewayLatencyMs,
+        )
+    }
+
     private fun probeServices(ip: String): List<String> {
         val ports = listOf(
             80 to "Web", 443 to "Web segura", 22 to "SSH", 53 to "DNS",
