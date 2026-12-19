@@ -68,13 +68,14 @@ data class CoverageWalk(
     val score: Int
         get() {
             if (zones.isEmpty()) return 0
-            val points = zones.sumOf {
-                when (it.level) {
+            val points = zones.sumOf { zone ->
+                val zonePoints: Int = when (zone.level) {
                     CoverageLevel.BUENA -> 100
                     CoverageLevel.REGULAR -> 70
                     CoverageLevel.DEBIL -> 35
                     CoverageLevel.SIN_COBERTURA -> 0
                 }
+                zonePoints
             }
             return (points.toDouble() / zones.size).roundToInt()
         }

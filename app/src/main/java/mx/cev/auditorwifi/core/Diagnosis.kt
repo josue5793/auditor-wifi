@@ -53,7 +53,10 @@ object Diagnosis {
         val current = networks.firstOrNull { it.bssid.equals(info.bssid, true) }
         if (current != null) {
             val band = current.band
-            val scores = channelScores(networks, band)
+            // La saturación la causan las redes vecinas: la propia no cuenta,
+            // si no toda red buena "saturaría" su canal frente a uno libre.
+            val neighbors = networks.filterNot { it.bssid.equals(info.bssid, true) }
+            val scores = channelScores(neighbors, band)
             val best = scores.minByOrNull { it.value }
             val mine = scores[current.channel] ?: scores.entries.minByOrNull { kotlin.math.abs(it.key - current.channel) }?.value ?: 0
             if (best != null && mine > best.value + 40 && best.key != current.channel) {

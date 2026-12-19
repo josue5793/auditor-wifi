@@ -66,7 +66,12 @@ class DiagnosisTest {
 
     @Test fun `canal solapado y ancho excesivo restan`() {
         val bad = network(channel = 3, width = 40)
-        val (score, findings) = Diagnosis.evaluate(info(), listOf(bad), null, emptyList())
+        // Vecinos fuertes en 1 y 6: el canal propio está saturado y el 11 libre.
+        val neighbors = listOf(
+            network(bssid = "aa:bb:cc:dd:ee:02", channel = 1, rssi = -40),
+            network(bssid = "aa:bb:cc:dd:ee:03", channel = 6, rssi = -40),
+        )
+        val (score, findings) = Diagnosis.evaluate(info(), listOf(bad) + neighbors, null, emptyList())
         // -15 canal saturado frente al 11 libre, -10 solapado, -5 ancho
         assertEquals(70, score)
         assertTrue(findings.any { it.title.contains("solapado") })
