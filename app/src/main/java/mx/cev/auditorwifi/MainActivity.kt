@@ -93,6 +93,8 @@ import mx.cev.auditorwifi.core.Diagnosis
 import mx.cev.auditorwifi.core.Finding
 import mx.cev.auditorwifi.core.LanDevice
 import mx.cev.auditorwifi.core.NetworkEngine
+import mx.cev.auditorwifi.core.PingState
+import mx.cev.auditorwifi.core.PingStats
 import mx.cev.auditorwifi.core.ProbeResult
 import mx.cev.auditorwifi.core.ReportPdf
 import mx.cev.auditorwifi.core.Severity
@@ -454,7 +456,7 @@ fun AuditorApp(themeId: String, onThemeChange: (String) -> Unit) {
                     })
                 Tab.ESCANEO -> ScanScreen(networks, info)
                 Tab.CONEXION -> ConnectionScreen(info, probe)
-                Tab.DISPOSITIVOS -> DevicesScreen(devices)
+                Tab.DISPOSITIVOS -> DevicesScreen(devices, engine)
                 Tab.SEGURIDAD -> SecurityScreen(findings, networks, info)
                 Tab.RECORRIDO -> CoverageScreen(
                     running = walkRunning,
@@ -562,6 +564,7 @@ fun HomeScreen(
     onPdf: () -> Unit,
 ) {
     var locating by remember { mutableStateOf<LanDevice?>(null) }
+    var pinging by remember { mutableStateOf<LanDevice?>(null) }
     LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
             Card(colors = CardDefaults.cardColors(containerColor = Surface), shape = RoundedCornerShape(16.dp)) {
@@ -602,12 +605,16 @@ fun HomeScreen(
                 loading = loading,
                 onScan = onAudit,
                 onLocate = { locating = it },
+                onPing = { pinging = it },
             )
         }
         items(findings) { FindingCard(it) }
     }
     locating?.let { device ->
         LocateDeviceDialog(device = device, engine = engine, onClose = { locating = null })
+    }
+    pinging?.let { device ->
+        PingDeviceDialog(device = device, engine = engine, onClose = { pinging = null })
     }
 }
 
@@ -617,6 +624,7 @@ fun DeviceLocatorSection(
     loading: Boolean,
     onScan: () -> Unit,
     onLocate: (LanDevice) -> Unit,
+    onPing: (LanDevice) -> Unit,
 ) {
     val identified = devices.count { it.identified }
     val unknown = devices.size - identified
@@ -640,14 +648,14 @@ fun DeviceLocatorSection(
                 Text(if (devices.isEmpty()) "Buscar dispositivos" else "Volver a buscar")
             }
             devices.forEach { device ->
-                DeviceRow(device = device, onLocate = { onLocate(device) })
+                DeviceRow(device = device, onLocate = { onLocate(device) }, onPing = { onPing(device) })
             }
         }
     }
 }
 
 @Composable
-fun DeviceRow(device: LanDevice, onLocate: () -> Unit) {
+fun DeviceRow(device: LanDevice, onLocate: () -> Unit, onPing: () -> Unit) {
     Card(
         colors = CardDefaults.cardColors(containerColor = Bg.copy(alpha = 0.55f)),
         shape = RoundedCornerShape(12.dp),
@@ -673,7 +681,10 @@ fun DeviceRow(device: LanDevice, onLocate: () -> Unit) {
                         Text(device.services.joinToString(" · "), color = Accent, fontSize = 12.sp)
                     }
                 }
-                Text("Localizar", color = Accent, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                Column(horizontalAlignment = Alignment.End) {
+                    TextButton(onClick = onLocate) { Text("Localizar", color = Accent, fontWeight = FontWeight.Bold, fontSize = 13.sp) }
+                    TextButton(onClick = onPing) { Text("Ping", color = Green, fontWeight = FontWeight.Bold, fontSize = 13.sp) }
+                }
             }
         }
     }
@@ -714,6 +725,70 @@ fun LocateDeviceDialog(device: LanDevice, engine: NetworkEngine, onClose: () -> 
                 Text(
                     "Camina por el sitio con esta ventana abierta: si la latencia baja y deja de fallar, estás cerca del equipo o de su punto de acceso. Para apagarlo o identificarlo físicamente, desconéctalo y observa cuándo deja de responder.",
                     fontSize = 13.sp, color = Color.LightGray,
+                )
+            }
+        },
+        confirmButton = { Button(onClick = onClose) { Text("Cerrar") } },
+    )
+}
+
+@Composable
+fun PingDeviceDialog(device: LanDevice, engine: NetworkEngine, onClose: () -> Unit) {
+    var stats by remember(device.ip) { mutableStateOf(PingStats()) }
+    var continuous by remember(device.ip) { mutableStateOf(true) }
+    var nowMs by remember(device.ip) { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(device.ip, continuous) {
+        while (true) {
+            val result = engine.pingDetailed(device.ip)
+            nowMs = System.currentTimeMillis()
+            stats = stats.record(result, nowMs)
+            if (!continuous) break
+            delay(1000)
+            nowMs = System.currentTimeMillis()
+        }
+    }
+    val stateColor = when (stats.state) {
+        PingState.CONNECTED -> Green
+        PingState.INTERMITTENT -> Yellow
+        PingState.NO_RESPONSE -> Red
+        PingState.WAITING -> Color.LightGray
+    }
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("Ping a ${device.displayName}") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("IP: ${device.ip} · ${device.deviceType}", color = Color.LightGray, fontSize = 13.sp)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(14.dp).background(stateColor, RoundedCornerShape(7.dp)))
+                    Spacer(Modifier.size(8.dp))
+                    Text(stats.state.label, color = stateColor, fontWeight = FontWeight.Bold, fontSize = 20.sp)
+                }
+                Text(
+                    stats.lastLatencyMs?.let { "Latencia: $it ms" } ?: "Latencia: sin respuesta",
+                    fontWeight = FontWeight.Bold, fontSize = 17.sp,
+                )
+                Text("Método: " + if (stats.lastLatencyMs != null) {
+                    if (stats.lastTcpPort != null) "TCP puerto ${stats.lastTcpPort}" else stats.lastMethod.label
+                } else "ICMP / isReachable con respaldo TCP")
+                Text("Enviados: ${stats.sent} · Respuestas: ${stats.received} · Fallos: ${stats.failures}")
+                Text("Pérdida: ${stats.lossPercent} %")
+                stats.averageLatencyMs?.let {
+                    Text("Promedio: $it ms · Mínima: ${stats.minLatencyMs} ms · Máxima: ${stats.maxLatencyMs} ms")
+                }
+                Text(stats.lastAnswerLabel(nowMs), color = Color.LightGray)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Ping continuo cada 1 s", Modifier.weight(1f))
+                    Switch(checked = continuous, onCheckedChange = { continuous = it })
+                }
+                if (!continuous) {
+                    OutlinedButton(onClick = { continuous = true }, modifier = Modifier.fillMaxWidth()) {
+                        Text("Reanudar continuo")
+                    }
+                }
+                Text(
+                    "En Android sin root el ICMP puede estar limitado; si no responde, la app prueba TCP a puertos comunes e indica el método usado.",
+                    color = Color.LightGray, fontSize = 12.sp,
                 )
             }
         },
@@ -849,7 +924,8 @@ fun DataRow(label: String, value: String) {
 }
 
 @Composable
-fun DevicesScreen(devices: List<LanDevice>) {
+fun DevicesScreen(devices: List<LanDevice>, engine: NetworkEngine) {
+    var pinging by remember { mutableStateOf<LanDevice?>(null) }
     LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item { Text("Dispositivos en la red (${devices.size})", fontSize = 20.sp, fontWeight = FontWeight.Bold) }
         if (devices.isEmpty()) item { Text("Pulsa Auditar para buscar equipos. Android puede ocultar algunas MAC; aun así verás IP y nombre cuando responda.", color = Color.LightGray) }
@@ -869,9 +945,13 @@ fun DevicesScreen(devices: List<LanDevice>) {
                     if (device.vendor.isNotBlank()) Text(device.vendor, color = Color.LightGray, fontSize = 13.sp)
                     if (device.services.isNotEmpty()) Text(device.services.joinToString(" · "), color = Accent, fontSize = 12.sp)
                     device.latencyMs?.let { Text("Respuesta: $it ms", color = Color.Gray, fontSize = 12.sp) }
+                    Button(onClick = { pinging = device }, modifier = Modifier.fillMaxWidth()) { Text("Ping") }
                 }
             }
         }
+    }
+    pinging?.let { device ->
+        PingDeviceDialog(device = device, engine = engine, onClose = { pinging = null })
     }
 }
 

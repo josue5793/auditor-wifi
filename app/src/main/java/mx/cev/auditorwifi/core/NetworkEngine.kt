@@ -328,8 +328,30 @@ class NetworkEngine(context: Context) {
     private fun longToIp(value: Long): String =
         listOf(24, 16, 8, 0).joinToString(".") { ((value ushr it) and 0xff).toString() }
 
-    suspend fun pingOnce(ip: String): Long? = withContext(Dispatchers.IO) {
-        icmpLatency(ip) ?: tcpLatency(ip, listOf(80, 443, 53, 22, 8080))
+    suspend fun pingOnce(ip: String): Long? = pingDetailed(ip).latencyMs
+
+    /**
+     * Ping a un dispositivo indicando el método (#18): primero
+     * ICMP/isReachable y, si Android o el equipo lo bloquean, respaldo
+     * TCP a puertos comunes indicando el puerto que respondió.
+     */
+    suspend fun pingDetailed(ip: String): PingResult = withContext(Dispatchers.IO) {
+        icmpLatency(ip)?.let { return@withContext PingResult(it, PingMethod.ICMP) }
+        for (port in listOf(80, 443, 53, 22, 8080, 8443, 3389, 445, 554, 9100)) {
+            val start = System.nanoTime()
+            val connected = try {
+                Socket().use { it.connect(InetSocketAddress(ip, port), 700) }
+                true
+            } catch (_: Exception) {
+                false
+            }
+            if (connected) {
+                return@withContext PingResult(
+                    (System.nanoTime() - start) / 1_000_000, PingMethod.TCP, port,
+                )
+            }
+        }
+        PingResult(null, PingMethod.NONE)
     }
 
     /**
