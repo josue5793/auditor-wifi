@@ -56,6 +56,11 @@ class AuditDraftStorage(context: Context) {
                     put("gateway", d.isGateway); put("self", d.isSelf); put("type", d.deviceType)
                     put("services", JSONArray(d.services)); put("alias", d.customAlias)
                     put("source", d.discoverySource); put("factory", d.factoryName)
+                    put("ports", JSONArray(d.openPorts)); put("manualType", d.manualType)
+                    put("kind", d.classification.kind.name)
+                    put("confidence", d.classification.confidencePercent)
+                    put("signals", JSONArray(d.classification.signals))
+                    put("manual", d.classification.manual)
                 })
             }
         })
@@ -123,6 +128,14 @@ class AuditDraftStorage(context: Context) {
                     services = strings(d.optJSONArray("services")),
                     customAlias = d.optString("alias"), discoverySource = d.optString("source"),
                     factoryName = d.optString("factory"),
+                    openPorts = d.optJSONArray("ports")?.let { a -> (0 until a.length()).map { a.optInt(it) } } ?: emptyList(),
+                    manualType = d.optString("manualType"),
+                    classification = DeviceClassification(
+                        kind = DeviceKind.fromNameOrLabel(d.optString("kind")) ?: DeviceKind.UNKNOWN,
+                        confidencePercent = d.optInt("confidence"),
+                        signals = strings(d.optJSONArray("signals")),
+                        manual = d.optBoolean("manual"),
+                    ),
                 )
             },
             probe = o.optJSONObject("probe")?.let { p ->

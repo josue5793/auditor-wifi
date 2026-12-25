@@ -250,6 +250,30 @@ class NetworkEngine(context: Context) {
         )
     }
 
+    /** Entorno DNS de la red wifi para la prueba comparativa (#48). */
+    data class DnsEnvironment(
+        val networkDns: List<String>,
+        val privateDnsActive: Boolean,
+        val privateDnsServer: String?,
+    )
+
+    fun dnsEnvironment(): DnsEnvironment {
+        val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        val network = cm?.let { manager ->
+            @Suppress("DEPRECATION")
+            manager.allNetworks.firstOrNull { candidate ->
+                manager.getNetworkCapabilities(candidate)
+                    ?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+            } ?: manager.activeNetwork
+        }
+        val link = network?.let { cm?.getLinkProperties(it) }
+        val dns = link?.dnsServers?.mapNotNull { it.hostAddress }
+            ?.filter { it.contains('.') } ?: emptyList()
+        val privateActive = if (Build.VERSION.SDK_INT >= 28) link?.isPrivateDnsActive == true else false
+        val privateServer = if (Build.VERSION.SDK_INT >= 28) link?.privateDnsServerName else null
+        return DnsEnvironment(dns, privateActive, privateServer)
+    }
+
     private fun prefixToNetmask(prefix: Int): String {
         if (prefix !in 0..32) return "-"
         val mask = if (prefix == 0) 0 else (-1 shl (32 - prefix))
@@ -588,7 +612,9 @@ class NetworkEngine(context: Context) {
                                 val hostname = runCatching { InetAddress.getByName(ip).canonicalHostName }
                                     .getOrDefault("").takeIf { it != ip }.orEmpty()
                                 val vendor = vendorOf(mac)
-                                val services = if (reachable) probeServices(ip) else emptyList()
+                                val probed = if (reachable) probeServices(ip) else emptyList()
+                                val services = probed.map { it.second }.distinct()
+                                val openPorts = probed.map { it.first }
                                 val factoryName = mdnsName.ifBlank { ssdpName.ifBlank { hostname } }
                                 val discoverySource = buildList {
                                     if (icmpOk) add("ICMP")
@@ -598,6 +624,16 @@ class NetworkEngine(context: Context) {
                                     if (mdnsName.isNotBlank()) add("mDNS")
                                     if (ssdpName.isNotBlank()) add("SSDP")
                                 }.joinToString(" · ")
+                                val manualType = aliasStorage?.getManualType(mac, ip) ?: ""
+                                val classification = DeviceClassifier.classify(
+                                    DeviceSignals(
+                                        vendor = vendor, hostname = hostname,
+                                        factoryName = factoryName, services = services,
+                                        openPorts = openPorts, mac = mac,
+                                        isGateway = ip == info.gateway, isSelf = ip == info.ip,
+                                    ),
+                                    DeviceKind.fromNameOrLabel(manualType),
+                                )
                                 LanDevice(
                                     ip = ip,
                                     hostname = hostname,
@@ -606,14 +642,14 @@ class NetworkEngine(context: Context) {
                                     latencyMs = icmpMs ?: tcpMs,
                                     isGateway = ip == info.gateway,
                                     isSelf = ip == info.ip,
-                                    deviceType = deviceTypeOf(
-                                        factoryName.ifBlank { hostname }, vendor, services,
-                                        ip == info.gateway, ip == info.ip,
-                                    ),
+                                    deviceType = classification.kind.label,
                                     services = services,
                                     customAlias = aliasStorage?.getAlias(mac, ip) ?: "",
                                     discoverySource = discoverySource,
                                     factoryName = factoryName,
+                                    openPorts = openPorts,
+                                    classification = classification,
+                                    manualType = manualType,
                                 )
                             }
                         }
@@ -688,15 +724,17 @@ class NetworkEngine(context: Context) {
         )
     }
 
-    private fun probeServices(ip: String): List<String> {
+    private fun probeServices(ip: String): List<Pair<Int, String>> {
         val ports = listOf(
             80 to "Web", 443 to "Web segura", 22 to "SSH", 53 to "DNS",
             8080 to "Web alterna", 8443 to "Web segura alterna", 3389 to "Escritorio remoto",
             445 to "Archivos Windows", 139 to "Archivos Windows", 9100 to "Impresora",
             554 to "Cámara RTSP", 37777 to "DVR Dahua", 8000 to "DVR / cámara",
             1883 to "MQTT", 5000 to "NAS / servicio", 62078 to "iPhone",
+            631 to "Impresora", 548 to "AFP (Mac)", 5900 to "Pantalla remota",
+            8008 to "Chromecast", 7000 to "AirPlay",
         )
-        return ports.filter { (port, _) -> tcpConnects(ip, port, 350) }.map { it.second }.distinct()
+        return ports.filter { (port, _) -> tcpConnects(ip, port, 350) }
     }
 
     private fun tcpConnects(host: String, port: Int, timeoutMs: Int): Boolean = try {
@@ -704,32 +742,6 @@ class NetworkEngine(context: Context) {
         true
     } catch (_: Exception) {
         false
-    }
-
-    private fun deviceTypeOf(
-        hostname: String,
-        vendor: String,
-        services: List<String>,
-        isGateway: Boolean,
-        isSelf: Boolean,
-    ): String {
-        val name = hostname.lowercase()
-        return when {
-            isSelf -> "Este teléfono"
-            isGateway -> "Router / puerta de enlace"
-            services.any { it.contains("DVR") || it.contains("RTSP") } -> "DVR / cámara"
-            services.contains("Impresora") -> "Impresora"
-            name.contains("servidor") || name.contains("server") -> "Servidor"
-            name.contains("informatica") || name.contains("lab") || vendor == "PC de laboratorio" -> "PC de laboratorio"
-            name.contains("archer") || name.contains("tp-link") || name.contains("wr841") || vendor == "TP-Link" -> "Router / punto de acceso"
-            name.contains("switch") || name.contains("sg2218") -> "Switch"
-            name.contains("moto") || name.contains("galaxy") || name.contains("redmi") || name.contains("iphone") || services.contains("iPhone") -> "Teléfono"
-            name.contains("tv") || name.contains("chromecast") || name.contains("roku") -> "TV / reproductor"
-            services.contains("Escritorio remoto") || services.contains("Archivos Windows") -> "Computadora Windows"
-            services.contains("SSH") -> "Equipo Linux / servidor"
-            services.isNotEmpty() -> "Equipo con servicios de red"
-            else -> "Desconocido"
-        }
     }
 
     private fun readArpTable(): Map<String, String> = runCatching {

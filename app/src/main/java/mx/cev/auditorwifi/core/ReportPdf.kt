@@ -126,6 +126,11 @@ object ReportPdf {
                 if (device.discoverySource.isNotBlank()) add("Fuente: ${device.discoverySource}")
                 device.latencyMs?.let { add("respuesta al barrido ${it} ms") }
                 if (device.services.isNotEmpty()) add("Servicios: ${device.services.joinToString(", ")}")
+                add("Clasificación: ${device.classificationLabel}")
+                if (device.classification.signals.isNotEmpty()) {
+                    add("Señales: ${device.classification.signals.joinToString("; ")}")
+                }
+                if (device.openPorts.isNotEmpty()) add("Puertos abiertos: ${device.openPorts.joinToString(", ")}")
             }
             val header = if (nameParts.isNotEmpty()) "${nameParts.joinToString(" · ")} — " else ""
             line("$header${details.joinToString(" · ")}", smallPaint, 15f)

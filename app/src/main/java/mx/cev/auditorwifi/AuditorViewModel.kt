@@ -28,7 +28,15 @@ import mx.cev.auditorwifi.core.CoverageStorage
 import mx.cev.auditorwifi.core.CoverageWalk
 import mx.cev.auditorwifi.core.CoverageZone
 import mx.cev.auditorwifi.core.DeviceAliasStorage
+import mx.cev.auditorwifi.core.DeviceClassifier
+import mx.cev.auditorwifi.core.DeviceKind
+import mx.cev.auditorwifi.core.TracerouteEngine
+import mx.cev.auditorwifi.core.TracerouteHop
 import mx.cev.auditorwifi.core.Diagnosis
+import mx.cev.auditorwifi.core.DnsBenchmarkEngine
+import mx.cev.auditorwifi.core.DnsLogic
+import mx.cev.auditorwifi.core.DnsReport
+import mx.cev.auditorwifi.core.DnsResult
 import mx.cev.auditorwifi.core.Finding
 import mx.cev.auditorwifi.core.LanDevice
 import mx.cev.auditorwifi.core.MeasurementNotes
@@ -36,6 +44,11 @@ import mx.cev.auditorwifi.core.NetworkEngine
 import mx.cev.auditorwifi.core.ProbeResult
 import mx.cev.auditorwifi.core.RoamingEvent
 import mx.cev.auditorwifi.core.Severity
+import mx.cev.auditorwifi.core.WakeOnLanLogic
+import mx.cev.auditorwifi.core.WakeOnLanSender
+import mx.cev.auditorwifi.core.WolDevice
+import mx.cev.auditorwifi.core.WolStorage
+import mx.cev.auditorwifi.core.WolWatchState
 import mx.cev.auditorwifi.core.TrafficSample
 import mx.cev.auditorwifi.core.WifiNetwork
 import mx.cev.auditorwifi.update.UpdateManager
@@ -106,6 +119,53 @@ class AuditorViewModel(application: Application) : AndroidViewModel(application)
         private set
     var autoDownload by mutableStateOf(updater.autoDownload)
         private set
+    // Herramientas (#41) y traceroute (#44)
+    private val toolsPrefs = context.getSharedPreferences("tools", android.content.Context.MODE_PRIVATE)
+    private val tracerouteEngine = TracerouteEngine()
+    // "lastTool" era la clave de la integración PR #58; se lee como respaldo.
+    var lastTool by mutableStateOf(
+        toolsPrefs.getString("last_tool", null)
+            ?: toolsPrefs.getString("lastTool", null)?.takeIf { it.isNotBlank() }
+    )
+        private set
+    var tracerouteDestination by mutableStateOf("8.8.8.8")
+        private set
+    var tracerouteRunning by mutableStateOf(false)
+        private set
+    var tracerouteHops by mutableStateOf<List<TracerouteHop>>(emptyList())
+        private set
+    var tracerouteSummary by mutableStateOf("")
+        private set
+    private var tracerouteJob: Job? = null
+
+    // Prueba DNS (#48-#50)
+    private val dnsEngine = DnsBenchmarkEngine()
+    var dnsRunning by mutableStateOf(false)
+        private set
+    var dnsProgressDone by mutableStateOf(0)
+        private set
+    var dnsProgressTotal by mutableStateOf(0)
+        private set
+    var dnsPartialResults by mutableStateOf<List<DnsResult>>(emptyList())
+        private set
+    var dnsReport by mutableStateOf<DnsReport?>(null)
+        private set
+    private var dnsJob: Job? = null
+
+    // Wake-on-LAN (#51-#54)
+    private val wolStorage = WolStorage(context)
+    private val wolSender = WakeOnLanSender()
+    var wolDevices by mutableStateOf(wolStorage.load())
+        private set
+    var wolRequirementsSeen by mutableStateOf(wolStorage.requirementsSeen)
+        private set
+    var wolWatchState by mutableStateOf(WolWatchState.IDLE)
+        private set
+    var wolWatchMessage by mutableStateOf("")
+        private set
+    var wolWatchingMac by mutableStateOf<String?>(null)
+        private set
+    private var wolJob: Job? = null
 
     private var auditJob: Job? = null
     private var walkJob: Job? = null
@@ -401,6 +461,19 @@ class AuditorViewModel(application: Application) : AndroidViewModel(application)
         persistAuditDraft()
     }
 
+    /** Corrección manual de tipo (#45); null vuelve a clasificación automática. */
+    fun saveManualType(device: LanDevice, kind: DeviceKind?) {
+        aliasStorage.setManualType(device.mac, device.ip, kind?.name ?: "")
+        devices = devices.map {
+            if (it.ip == device.ip && it.mac == device.mac) {
+                val updated = it.copy(manualType = kind?.name ?: "")
+                val classification = DeviceClassifier.classify(updated, kind)
+                updated.copy(classification = classification, deviceType = classification.kind.label)
+            } else it
+        }
+        persistAuditDraft()
+    }
+
     fun saveAlias(device: LanDevice, alias: String) {
         val clean = alias.trim()
         aliasStorage.setAlias(device.mac, device.ip, clean)
@@ -482,4 +555,201 @@ class AuditorViewModel(application: Application) : AndroidViewModel(application)
         autoDownload = value
         updater.autoDownload = value
     }
+
+    // --- Herramientas (#41) y traceroute (#44) ---
+
+    private fun markToolUsed(name: String) {
+        lastTool = name
+        toolsPrefs.edit().putString("last_tool", name).putString("lastTool", name).apply()
+    }
+
+    fun openTools() = selectTab(Tab.HERRAMIENTAS)
+
+    fun openTraceroute() {
+        markToolUsed("Traceroute")
+        selectTab(Tab.TRACEROUTE)
+    }
+
+    fun updateTracerouteDestination(value: String) {
+        tracerouteDestination = value
+    }
+
+    fun startTraceroute() {
+        if (tracerouteRunning) return
+        markToolUsed("Traceroute")
+        tracerouteRunning = true
+        tracerouteHops = emptyList()
+        tracerouteSummary = ""
+        tracerouteJob = viewModelScope.launch {
+            try {
+                val result = tracerouteEngine.run(tracerouteDestination) { hop ->
+                    tracerouteHops = tracerouteHops + hop
+                }
+                tracerouteSummary = result.summary
+            } catch (e: CancellationException) {
+                tracerouteSummary = "Traceroute cancelado. " +
+                    if (tracerouteHops.isEmpty()) "No se midió ningún salto."
+                    else "Se conservaron los ${tracerouteHops.size} salto(s) ya medidos."
+                throw e
+            } catch (e: Exception) {
+                tracerouteSummary = "No se pudo completar el traceroute: ${e.message ?: "error desconocido"}."
+            } finally {
+                tracerouteRunning = false
+            }
+        }
+    }
+
+    fun cancelTraceroute() = tracerouteJob?.cancel()
+
+    fun openDns() {
+        markToolUsed("Prueba DNS")
+        selectTab(Tab.DNS)
+    }
+
+    fun startDnsBenchmark() {
+        if (dnsRunning) return
+        markToolUsed("Prueba DNS")
+        dnsRunning = true
+        dnsReport = null
+        dnsPartialResults = emptyList()
+        dnsProgressDone = 0
+        dnsProgressTotal = 0
+        dnsJob = viewModelScope.launch {
+            try {
+                val env = engine.dnsEnvironment()
+                val resolvers = DnsLogic.resolvers(env.networkDns)
+                val results = dnsEngine.run(resolvers) { done, total, partial ->
+                    dnsProgressDone = done
+                    dnsProgressTotal = total
+                    dnsPartialResults = partial
+                }
+                dnsReport = DnsLogic.report(results, env.privateDnsActive, env.privateDnsServer)
+            } catch (e: CancellationException) {
+                // Se conservan los resultados parciales ya medidos.
+                throw e
+            } catch (e: Exception) {
+                dnsReport = DnsReport(
+                    results = dnsPartialResults,
+                    recommendation = "No se pudo completar la prueba DNS: ${e.message ?: "error desconocido"}.",
+                    warnings = emptyList(),
+                )
+            } finally {
+                dnsRunning = false
+            }
+        }
+    }
+
+    fun cancelDnsBenchmark() = dnsJob?.cancel()
+
+    // --- Wake-on-LAN (#51-#54) ---
+
+    fun openWakeOnLan() {
+        markToolUsed("Wake-on-LAN")
+        info = engine.connectionInfo()
+        selectTab(Tab.WAKE_ON_LAN)
+    }
+
+    fun markWolRequirementsSeen() {
+        wolRequirementsSeen = true
+        wolStorage.requirementsSeen = true
+    }
+
+    fun saveWolDevice(device: WolDevice) {
+        wolDevices = WakeOnLanLogic.upsert(wolDevices, device)
+        wolStorage.save(wolDevices)
+    }
+
+    fun deleteWolDevice(device: WolDevice) {
+        if (wolWatchingMac == device.id) cancelWolWatch()
+        wolDevices = WakeOnLanLogic.remove(wolDevices, device.mac)
+        wolStorage.save(wolDevices)
+    }
+
+    /**
+     * Alta desde un equipo descubierto (#54), sin teclear la MAC.
+     * Si Android ocultó la MAC, lo dice y no inventa nada.
+     */
+    fun addWolFromDiscovered(device: LanDevice) {
+        val mac = WakeOnLanLogic.normalizeMac(device.mac)
+        if (mac == null) {
+            status = "Android no entregó la MAC de «${device.displayName}», así que no se puede " +
+                "dar de alta para Wake-on-LAN sin teclearla. Agrégala a mano en Herramientas."
+            selectTab(Tab.HERRAMIENTAS)
+            return
+        }
+        val name = device.customAlias.ifBlank { device.displayName }
+        saveWolDevice(WolDevice(name = name, mac = mac, ip = device.ip))
+        status = "«$name» quedó en equipos frecuentes de Wake-on-LAN."
+        openWakeOnLan()
+    }
+
+    /**
+     * Envía el paquete mágico y, si hay IP guardada, vigila con ping
+     * hasta 2 minutos (#53): es la única confirmación de que despertó.
+     */
+    fun wakeWolDevice(device: WolDevice) {
+        wolJob?.cancel()
+        markToolUsed("Wake-on-LAN")
+        wolWatchingMac = device.id
+        wolWatchState = WolWatchState.SENDING
+        wolWatchMessage = WakeOnLanLogic.watchMessage(WolWatchState.SENDING, device.name)
+        wolJob = viewModelScope.launch {
+            try {
+                info = engine.connectionInfo()
+                val targets = WakeOnLanLogic.targets(device, info.ip, info.prefixLength)
+                wolSender.send(device, targets)
+                if (device.ip.isBlank()) {
+                    wolWatchState = WolWatchState.SENT_NO_IP
+                    wolWatchMessage = WakeOnLanLogic.watchMessage(WolWatchState.SENT_NO_IP, device.name)
+                    return@launch
+                }
+                wolWatchState = WolWatchState.WAITING
+                val startedAt = System.currentTimeMillis()
+                while (true) {
+                    val elapsed = (System.currentTimeMillis() - startedAt) / 1000
+                    if (elapsed * 1000 >= WakeOnLanLogic.WATCH_TIMEOUT_MS) {
+                        wolWatchState = WolWatchState.TIMEOUT
+                        wolWatchMessage = WakeOnLanLogic.watchMessage(WolWatchState.TIMEOUT, device.name)
+                        break
+                    }
+                    wolWatchMessage = WakeOnLanLogic.watchMessage(
+                        WolWatchState.WAITING, device.name, elapsedSeconds = elapsed,
+                    )
+                    val result = engine.pingDetailed(device.ip)
+                    if (result.answered) {
+                        val totalElapsed = (System.currentTimeMillis() - startedAt) / 1000
+                        wolWatchState = WolWatchState.AWAKE
+                        wolWatchMessage = WakeOnLanLogic.watchMessage(
+                            WolWatchState.AWAKE, device.name,
+                            elapsedSeconds = totalElapsed,
+                            methodLabel = result.methodLabel,
+                            latencyMs = result.latencyMs,
+                        )
+                        break
+                    }
+                    delay(2000)
+                }
+            } catch (e: CancellationException) {
+                if (wolWatchState == WolWatchState.WAITING ||
+                    wolWatchState == WolWatchState.SENDING
+                ) {
+                    wolWatchState = WolWatchState.CANCELLED
+                    wolWatchMessage = WakeOnLanLogic.watchMessage(WolWatchState.CANCELLED, device.name)
+                }
+                throw e
+            } catch (e: Exception) {
+                wolWatchState = WolWatchState.ERROR
+                wolWatchMessage = WakeOnLanLogic.watchMessage(WolWatchState.ERROR, device.name) +
+                    (e.message?.let { " Detalle: $it." } ?: "")
+            } finally {
+                if (wolWatchState != WolWatchState.WAITING &&
+                    wolWatchState != WolWatchState.SENDING
+                ) {
+                    wolWatchingMac = null
+                }
+            }
+        }
+    }
+
+    fun cancelWolWatch() = wolJob?.cancel()
 }
