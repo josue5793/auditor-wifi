@@ -4,6 +4,11 @@ Auditoría profesional de redes wifi para técnicos e instaladores, en español 
 
 No solo mide tu red: te dice qué está mal y cómo arreglarlo.
 
+## Qué hace la versión 0.5.2
+
+- **Mediciones veraces (#21):** avisos de auditoría acumulados y en el PDF, latencia del barrido sin hostname ni puertos, mDNS/SSDP con MulticastLock, ping con texto y timeout honestos, subida medida hasta la respuesta del servidor, botón Cancelar, tráfico etiquetado como total del teléfono y conexión fijada a la red wifi.
+- **SSID visible (#27):** en Android 12+ el nombre y BSSID de la red conectada se leen con NetworkCallback con información de ubicación, con respaldo desde el escaneo; ya no se pide un permiso ya concedido.
+
 ## Qué hace la versión 0.5.1
 
 - Pantalla de inicio con tarjetas para todas las funciones (#24): auditoría y recorrido grandes, rejilla de 2 columnas para redes/canales, conexión/tráfico, dispositivos/ping, seguridad, historial/PDF y ajustes/actualización, con estado rápido, accesibilidad y barra inferior reducida a Inicio, Equipos, Recorrido y Ajustes.
