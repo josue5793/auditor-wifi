@@ -424,6 +424,8 @@ class AuditorViewModel(application: Application) : AndroidViewModel(application)
     suspend fun checkUpdates(manual: Boolean = false) {
         updateState = UpdateState.Checking
         try {
+            // #35: no competir por red con la auditoría en curso.
+            while (loading) delay(1000)
             val found = updater.check()
             if (found == null) {
                 updateState = UpdateState.UpToDate
@@ -437,8 +439,10 @@ class AuditorViewModel(application: Application) : AndroidViewModel(application)
             } else {
                 updateState = UpdateState.Available(found)
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
-            updateState = UpdateState.Error(e.message ?: "No se pudo revisar actualizaciones.")
+            updateState = UpdateState.Error(UpdateManager.friendlyError(e))
         }
         persistAuditDraft()
     }
@@ -456,7 +460,7 @@ class AuditorViewModel(application: Application) : AndroidViewModel(application)
                 }
                 updateState = UpdateState.ReadyToInstall(update, file)
             }.onFailure {
-                updateState = UpdateState.Error(it.message ?: "Error de descarga")
+                updateState = UpdateState.Error(UpdateManager.friendlyError(it, downloading = true))
             }
         }
     }

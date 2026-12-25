@@ -85,6 +85,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -265,14 +266,18 @@ fun AuditorApp(viewModel: AuditorViewModel, themeId: String, onThemeChange: (Str
             )
             if (vm.loading) {
                 LinearProgressIndicator(Modifier.fillMaxWidth())
+                // #35: el detalle de la auditoría vive en Inicio; en otras
+                // pestañas solo un indicador compacto de una línea.
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        vm.status,
+                        if (vm.tab == Tab.INICIO) vm.status else "Auditoría en curso…",
                         Modifier.weight(1f),
                         color = MaterialTheme.colorScheme.primary,
+                        maxLines = if (vm.tab == Tab.INICIO) Int.MAX_VALUE else 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                     TextButton(onClick = { vm.cancelAudit() }) {
                         Icon(Icons.Filled.Close, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -281,6 +286,9 @@ fun AuditorApp(viewModel: AuditorViewModel, themeId: String, onThemeChange: (Str
                     }
                 }
             }
+            // #35: peso explícito para que la lista de cada pestaña ocupe
+            // solo el espacio restante y no se desborde bajo el estado.
+            Box(Modifier.weight(1f)) {
             when (vm.tab) {
                 Tab.INICIO -> HomeScreen(
                     vm.info, vm.score, vm.findings, vm.devices, vm.status, vm.loading, vm.engine,
@@ -339,6 +347,7 @@ fun AuditorApp(viewModel: AuditorViewModel, themeId: String, onThemeChange: (Str
                     themeId = themeId,
                     onThemeChange = onThemeChange,
                 )
+            }
             }
         }
     }
