@@ -28,8 +28,10 @@ data class ConnectionInfo(
     val netmask: String = "-",
     val dhcpServer: String = "-",
     val leaseSeconds: Int = 0,
-    /** Hay wifi pero Android no deja leer el SSID sin permiso (#7). */
+    /** Hay wifi pero Android no entregó el SSID (#7, #27). */
     val ssidHiddenByPermission: Boolean = false,
+    /** El permiso de ubicación/dispositivos cercanos ya está concedido (#27). */
+    val ssidPermissionGranted: Boolean = false,
     /** Prefijo de la subred (p. ej. 24 en /24), para el descubrimiento (#6). */
     val prefixLength: Int = 24,
 )

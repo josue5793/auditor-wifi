@@ -36,7 +36,12 @@ object Diagnosis {
         var score = 100
 
         if (info.ssidHiddenByPermission) {
-            findings += Finding(Severity.WARN, "Wifi conectado, SSID no visible", "Hay conexión wifi pero Android no permite leer el nombre de la red sin permiso.", "Concede el permiso de ubicación/dispositivos cercanos para auditar el SSID y el BSSID.")
+            // #27: no pedir un permiso que ya está concedido.
+            if (info.ssidPermissionGranted) {
+                findings += Finding(Severity.WARN, "Wifi conectado, SSID no visible", "Hay conexión wifi y el permiso está concedido, pero Android no entregó el nombre de la red en este teléfono.", "No es falta de permiso: revisa que la ubicación del teléfono esté encendida; el escaneo sí muestra las redes cercanas.")
+            } else {
+                findings += Finding(Severity.WARN, "Wifi conectado, SSID no visible", "Hay conexión wifi pero Android no permite leer el nombre de la red sin permiso.", "Concede el permiso de ubicación/dispositivos cercanos para auditar el SSID y el BSSID.")
+            }
         }
         if (info.ssid == "Sin conexión") {
             findings += Finding(Severity.BAD, "Sin conexión wifi", "El teléfono no está conectado a una red wifi.", "Conéctate a la red que vas a auditar y repite el diagnóstico.")

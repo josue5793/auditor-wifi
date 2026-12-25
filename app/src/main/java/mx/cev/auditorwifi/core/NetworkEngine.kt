@@ -1,11 +1,15 @@
 package mx.cev.auditorwifi.core
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkRequest
 import android.net.NetworkCapabilities
 import android.net.TrafficStats
 import android.net.nsd.NsdManager
@@ -14,6 +18,7 @@ import android.net.wifi.ScanResult
 import android.net.wifi.WifiInfo
 import android.net.wifi.WifiManager
 import android.os.Build
+import androidx.core.content.ContextCompat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -41,6 +46,50 @@ import kotlin.system.measureTimeMillis
 class NetworkEngine(context: Context) {
     private val appContext = context.applicationContext
     private val wifi = appContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+
+    /**
+     * #27: en Android 12+ el WifiInfo de consulta directa viene redactado
+     * (SSID "<unknown ssid>", BSSID 02:00:00:00:00:00) aunque el permiso
+     * esté concedido. La ruta que sí entrega SSID/BSSID es un
+     * NetworkCallback con FLAG_INCLUDE_LOCATION_INFO; aquí se guarda el
+     * último WifiInfo recibido por esa vía.
+     */
+    @Volatile
+    private var callbackWifiInfo: WifiInfo? = null
+
+    init {
+        if (Build.VERSION.SDK_INT >= 31) {
+            runCatching {
+                val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+                val request = NetworkRequest.Builder()
+                    .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+                    .build()
+                val callback = object : ConnectivityManager.NetworkCallback(
+                    ConnectivityManager.NetworkCallback.FLAG_INCLUDE_LOCATION_INFO
+                ) {
+                    override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+                        (caps.transportInfo as? WifiInfo)?.let { callbackWifiInfo = it }
+                    }
+
+                    override fun onLost(network: Network) {
+                        callbackWifiInfo = null
+                    }
+                }
+                cm.registerNetworkCallback(request, callback)
+            }
+        }
+    }
+
+    private fun ssidPermissionGranted(): Boolean {
+        val fine = ContextCompat.checkSelfPermission(
+            appContext, Manifest.permission.ACCESS_FINE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+        if (Build.VERSION.SDK_INT < 33) return fine
+        val nearby = ContextCompat.checkSelfPermission(
+            appContext, Manifest.permission.NEARBY_WIFI_DEVICES
+        ) == PackageManager.PERMISSION_GRANTED
+        return fine || nearby
+    }
 
     val wifiEnabled: Boolean get() = wifi.isWifiEnabled
 
@@ -125,12 +174,31 @@ class NetworkEngine(context: Context) {
         val transportInfo = if (Build.VERSION.SDK_INT >= 31) caps?.transportInfo as? WifiInfo else null
         @Suppress("DEPRECATION")
         val legacy = runCatching { wifi.connectionInfo }.getOrNull()
-        val wifiInfo = transportInfo ?: legacy
+        // #27: el transportInfo de consulta directa puede venir redactado;
+        // manda el del callback con FLAG_INCLUDE_LOCATION_INFO.
+        val wifiInfo = callbackWifiInfo ?: transportInfo ?: legacy
         @Suppress("DEPRECATION")
         val dhcp = runCatching { wifi.dhcpInfo }.getOrNull()
 
-        val rawSsid = wifiInfo?.ssid?.trim('"')?.takeIf { it.isNotBlank() }
-        val ssidHidden = onWifi && (rawSsid == null || rawSsid == "<unknown ssid>")
+        var identity = resolveIdentity(
+            WifiIdentity(callbackWifiInfo?.ssid, callbackWifiInfo?.bssid),
+            WifiIdentity(legacy?.ssid, legacy?.bssid),
+            WifiIdentity(transportInfo?.ssid, transportInfo?.bssid),
+        )
+        if (onWifi && identity.ssid == null) {
+            // Respaldo inequívoco desde el escaneo cacheado (#27).
+            val cached = runCatching { wifi.scanResults }.getOrDefault(emptyList())
+                .map { it.toNetwork() }
+            val fallback = scanFallbackIdentity(
+                cached, identity.bssid, wifiInfo?.frequency ?: 0, wifiInfo?.rssi ?: -100,
+            )
+            identity = WifiIdentity(
+                ssid = fallback.ssid,
+                bssid = identity.bssid ?: fallback.bssid,
+            )
+        }
+        val rawSsid = identity.ssid
+        val ssidHidden = onWifi && rawSsid == null
         val ipv4 = link?.linkAddresses?.firstOrNull { it.address is Inet4Address }
         val gateway = link?.routes?.firstOrNull { it.isDefaultRoute && it.gateway is Inet4Address }
             ?.gateway?.hostAddress?.takeIf { it != "0.0.0.0" }
@@ -144,10 +212,10 @@ class NetworkEngine(context: Context) {
         return ConnectionInfo(
             ssid = when {
                 ssidHidden -> "Wifi conectado (SSID no visible)"
-                rawSsid != null && rawSsid != "<unknown ssid>" -> rawSsid
+                rawSsid != null -> rawSsid
                 else -> "Sin conexión"
             },
-            bssid = wifiInfo?.bssid?.takeIf { it.isNotBlank() && it != "02:00:00:00:00:00" } ?: "-",
+            bssid = identity.bssid ?: "-",
             rssi = wifiInfo?.rssi ?: -100,
             linkSpeedMbps = wifiInfo?.linkSpeed ?: 0,
             frequency = wifiInfo?.frequency ?: 0,
@@ -162,6 +230,7 @@ class NetworkEngine(context: Context) {
                 ?: dhcp?.serverAddress?.takeIf { it != 0 }?.let { intToIp(it) } ?: "-",
             leaseSeconds = dhcp?.leaseDuration ?: 0,
             ssidHiddenByPermission = ssidHidden,
+            ssidPermissionGranted = ssidPermissionGranted(),
             prefixLength = prefix,
         )
     }
