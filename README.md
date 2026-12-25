@@ -13,12 +13,12 @@ No solo mide tu red: te dice qué está mal y cómo arreglarlo.
 - **Diagnóstico rápido** con puntuación y semáforo de estado.
 - **Escaneo wifi**: redes cercanas, señal, banda, canal, ancho y seguridad.
 - **Análisis de canales** 2.4 y 5 GHz con recomendación de canal óptimo.
-- **Conexión**: IP, puerta de enlace, DNS, latencia, pérdida de paquetes, velocidad de bajada y subida, y tráfico local en vivo del teléfono (RX/TX).
+- **Conexión**: IP, puerta de enlace, DNS, latencia, pérdida de paquetes, velocidad de bajada y subida, y tráfico total del teléfono en vivo (RX/TX, wifi + datos móviles).
 - **Localizador de dispositivos en la ventana principal**: encuentra e identifica todo lo conectado al wifi por IP, nombre, MAC, fabricante, tipo de equipo y servicios, con descubrimiento mDNS/SSDP, base OUI ampliada, fuente de descubrimiento, alias personalizados persistentes y modo de localización por respuesta continua.
 - **Temas de color** elegibles en Ajustes.
 - **Seguridad**: WPS, cifrado débil, redes abiertas, SSID por defecto y redes con varios AP.
 - **Historial local** de auditorías y recorridos.
-- **Ping por dispositivo** en el localizador y en Equipos: continuo cada 1 s opcional, latencia, respuestas, fallos, % de pérdida, semáforo conectado/intermitente/sin respuesta, última respuesta y método usado (ICMP/isReachable con respaldo TCP a puertos comunes). Ver [docs/PING-DISPOSITIVOS.md](docs/PING-DISPOSITIVOS.md).
+- **Ping por dispositivo** en el localizador y en Equipos: continuo opcional (cada 1 s si el equipo responde; sin respuesta cada intento tarda unos segundos), latencia, respuestas, fallos, % de pérdida, semáforo conectado/intermitente/sin respuesta, última respuesta y método usado (ICMP/isReachable con respaldo TCP a puertos comunes). Ver [docs/PING-DISPOSITIVOS.md](docs/PING-DISPOSITIVOS.md).
 - **Recorrido de cobertura por zonas**: camina el sitio, marca zonas (Sala, Patio, Aula 3) y obtén promedio/mínimo/máximo de señal, semáforo por zona, zonas a atender y cambios de AP (roaming). Funciona sin internet; ver [docs/RECORRIDO-COBERTURA.md](docs/RECORRIDO-COBERTURA.md).
 - **Reporte PDF** compartible con hallazgos, recomendaciones, subida, alias, nombre de fábrica y fuente de descubrimiento.
 - **Actualizaciones desde GitHub Releases**: la app detecta la versión nueva, la descarga sola y pide confirmación para instalar, como exige Android.

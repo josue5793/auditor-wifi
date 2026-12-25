@@ -3,7 +3,7 @@
 Botón **Ping** por dispositivo en el localizador de la ventana principal y en
 la pestaña **Equipos**.
 
-- Ping continuo cada 1 segundo, con interruptor para pausarlo/reanudarlo.
+- Ping continuo cada 1 segundo cuando el equipo responde (sin respuesta, cada intento puede tardar unos segundos), con interruptor para pausarlo/reanudarlo.
 - Latencia actual, promedio, mínima y máxima.
 - Enviados, respuestas, fallos y porcentaje de pérdida.
 - Semáforo de estado: conectado (verde), intermitente (amarillo, hubo

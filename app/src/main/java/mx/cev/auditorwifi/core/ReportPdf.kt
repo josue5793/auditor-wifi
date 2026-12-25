@@ -27,6 +27,7 @@ object ReportPdf {
         devices: List<LanDevice>,
         probe: ProbeResult?,
         coverageWalk: CoverageWalk? = null,
+        warnings: List<String> = emptyList(),
     ) {
         val dir = File(context.filesDir, "reports").apply { mkdirs() }
         val file = File(dir, "auditoria-wifi-${System.currentTimeMillis()}.pdf")
@@ -60,6 +61,8 @@ object ReportPdf {
         line("Fecha: $date", smallPaint)
         line("Red auditada: ${info.ssid} (${info.bssid})", smallPaint)
         line("Puntuación general: $score/100", headPaint, 24f)
+        // #21: los avisos de medición también van en el PDF.
+        warnings.forEach { line("Aviso de medición: $it", smallPaint, 15f) }
         y += 6f
         line("Conexión", headPaint, 22f)
         line("IP: ${info.ip}   Puerta de enlace: ${info.gateway}   DNS: ${info.dns}")
@@ -121,7 +124,7 @@ object ReportPdf {
                 if (device.mac.isNotBlank()) add("MAC ${device.mac}")
                 if (device.vendor.isNotBlank()) add(device.vendor)
                 if (device.discoverySource.isNotBlank()) add("Fuente: ${device.discoverySource}")
-                device.latencyMs?.let { add("${it} ms") }
+                device.latencyMs?.let { add("respuesta al barrido ${it} ms") }
                 if (device.services.isNotEmpty()) add("Servicios: ${device.services.joinToString(", ")}")
             }
             val header = if (nameParts.isNotEmpty()) "${nameParts.joinToString(" · ")} — " else ""
