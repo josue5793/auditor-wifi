@@ -469,6 +469,7 @@ fun AuditorApp(themeId: String, onThemeChange: (String) -> Unit) {
             }
             when (tab) {
                 Tab.INICIO -> HomeScreen(info, score, findings, devices, status, loading, engine, onAudit = { startAudit() },
+                    onSaveAlias = onSaveAlias,
                     onPdf = {
                         scope.launch {
                             ReportPdf.createAndShare(context, info, score ?: 0, findings, networks, devices, probe, latestWalk?.takeIf { it.ssid == info.ssid })
@@ -581,6 +582,7 @@ fun HomeScreen(
     loading: Boolean,
     engine: NetworkEngine,
     onAudit: () -> Unit,
+    onSaveAlias: ((LanDevice, String) -> Unit)? = null,
     onPdf: () -> Unit,
 ) {
     var locating by remember { mutableStateOf<LanDevice?>(null) }
@@ -626,6 +628,7 @@ fun HomeScreen(
                 onScan = onAudit,
                 onLocate = { locating = it },
                 onPing = { pinging = it },
+                onSaveAlias = onSaveAlias,
             )
         }
         items(findings) { FindingCard(it) }
@@ -728,7 +731,6 @@ fun DeviceRow(device: LanDevice, onLocate: () -> Unit, onPing: () -> Unit, onEdi
                             Text(if (device.customAlias.isNotBlank()) "Editar alias" else "Alias")
                         }
                     }
-                }
                 }
             }
         }
