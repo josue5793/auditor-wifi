@@ -37,6 +37,10 @@ import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Error
 import androidx.compose.material.icons.filled.FactCheck
+import androidx.compose.material.icons.filled.Handyman
+import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material.icons.filled.LaptopMac
+import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.NetworkPing
@@ -148,6 +152,7 @@ fun HomeScreen(
     networksCount: Int = 0,
     historyCount: Int = 0,
     updateAvailable: Boolean = false,
+    lastTool: String = "",
     onPdf: () -> Unit,
 ) {
     var locating by remember { mutableStateOf<LanDevice?>(null) }
@@ -202,6 +207,12 @@ fun HomeScreen(
             FeatureCard(Tab.INICIO, "Auditoría completa", "Puntaje, hallazgos y reporte de esta red", score?.let { "Último puntaje: $it/100" } ?: status, large = true) { onAudit() }
             Spacer(Modifier.height(10.dp))
             FeatureCard(Tab.RECORRIDO, "Recorrido de cobertura", "Camina el sitio y marca la señal por zona", "Detecta puntos muertos y roaming", large = true) { onNavigate(Tab.RECORRIDO) }
+            Spacer(Modifier.height(10.dp))
+            FeatureCard(
+                Tab.HERRAMIENTAS, "Herramientas", "Traceroute, DNS y encendido remoto",
+                if (lastTool.isNotBlank()) "Última usada: $lastTool" else "Diagnóstico avanzado de la ruta",
+                large = true,
+            ) { onNavigate(Tab.HERRAMIENTAS) }
             Spacer(Modifier.height(10.dp))
             val features = listOf(
                 Triple(Tab.ESCANEO, "Redes y canales", if (networksCount>0) "$networksCount redes cercanas" else "Escanea vecinos e interferencia"),
@@ -332,7 +343,7 @@ fun DeviceRow(device: LanDevice, onLocate: () -> Unit, onPing: () -> Unit, onEdi
                         Text("Fuente: ${device.discoverySource}", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
                     }
                     Text(
-                        "${device.ip} · ${device.deviceType}" +
+                        "${device.ip} · ${device.classificationLabel}" +
                             if (device.mac.isNotBlank()) " · ${device.mac}" else "",
                         color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp,
                     )
@@ -384,7 +395,11 @@ fun LocateDeviceDialog(device: LanDevice, engine: NetworkEngine, onClose: () -> 
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("IP: ${device.ip}")
-                Text("Tipo: ${device.deviceType}")
+                Text("Tipo: ${device.classificationLabel}")
+                if (device.classification.signals.isNotEmpty()) {
+                    Text("Señales: ${device.classification.signals.joinToString("; ")}", fontSize = 13.sp)
+                }
+                if (device.openPorts.isNotEmpty()) Text("Puertos abiertos: ${device.openPorts.joinToString(", ")}", fontSize = 13.sp)
                 if (device.mac.isNotBlank()) Text("MAC: ${device.mac}")
                 if (device.vendor.isNotBlank()) Text("Fabricante: ${device.vendor}")
                 if (device.services.isNotEmpty()) Text("Servicios: ${device.services.joinToString(", ")}")
@@ -500,14 +515,15 @@ fun FindingCard(finding: Finding) {
 }
 
 /** Icono según el tipo de equipo detectado (#32). */
-fun deviceTypeIcon(device: LanDevice): ImageVector {
-    val type = device.deviceType.lowercase()
-    return when {
-        device.isGateway || "router" in type || "punto de acceso" in type -> Icons.Filled.Router
-        "teléfono" in type || "telefono" in type || "móvil" in type || "android" in type || "iphone" in type -> Icons.Filled.PhoneAndroid
-        "tv" in type || "televisor" in type || "chromecast" in type -> Icons.Filled.Tv
-        "impresora" in type -> Icons.Filled.Print
-        "computadora" in type || "pc" in type || "laptop" in type -> Icons.Filled.Computer
-        else -> Icons.Filled.Devices
+fun deviceTypeIcon(device: LanDevice): ImageVector =
+    when (device.classification.kind) {
+        mx.cev.auditorwifi.core.DeviceKind.PHONE -> Icons.Filled.PhoneAndroid
+        mx.cev.auditorwifi.core.DeviceKind.PC_WINDOWS -> Icons.Filled.Computer
+        mx.cev.auditorwifi.core.DeviceKind.MAC -> Icons.Filled.LaptopMac
+        mx.cev.auditorwifi.core.DeviceKind.DVR -> Icons.Filled.Videocam
+        mx.cev.auditorwifi.core.DeviceKind.TV -> Icons.Filled.Tv
+        mx.cev.auditorwifi.core.DeviceKind.PRINTER -> Icons.Filled.Print
+        mx.cev.auditorwifi.core.DeviceKind.ROUTER -> Icons.Filled.Router
+        mx.cev.auditorwifi.core.DeviceKind.SERVER -> Icons.Filled.Dns
+        mx.cev.auditorwifi.core.DeviceKind.UNKNOWN -> Icons.Filled.Devices
     }
-}

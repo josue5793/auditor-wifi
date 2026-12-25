@@ -80,7 +80,14 @@ data class LanDevice(
     val discoverySource: String = "",
     /** Nombre de fábrica anunciado por el dispositivo (p. ej. vía mDNS, SSDP o NetBIOS). */
     val factoryName: String = "",
+    /** Puertos TCP que respondieron al sondeo (#45). */
+    val openPorts: List<Int> = emptyList(),
+    /** Clasificación por tipo con confianza y señales (#45). */
+    val classification: DeviceClassification = DeviceClassification(),
+    /** Tipo corregido a mano (nombre de DeviceKind); prevalece sobre el automático. */
+    val manualType: String = "",
 ) {
+    val classificationLabel: String get() = classification.label
     val identified: Boolean get() = customAlias.isNotBlank() || factoryName.isNotBlank() || deviceType != "Desconocido" || hostname.isNotBlank() || vendor.isNotBlank()
     val displayName: String get() = customAlias.ifBlank { factoryName.ifBlank { hostname.ifBlank { if (vendor.isNotBlank()) "$vendor · $deviceType" else deviceType } } }
 }

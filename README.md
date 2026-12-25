@@ -4,6 +4,12 @@ Auditoría profesional de redes wifi para técnicos e instaladores, en español 
 
 No solo mide tu red: te dice qué está mal y cómo arreglarlo.
 
+## En preparación (rama feature, sin release)
+
+- **Herramientas y traceroute (#41–#46):** tarjeta «Herramientas» en Inicio, pantalla con Traceroute disponible y DNS/Wake-on-LAN «próximamente»; traceroute sin root con `ping` del sistema y TTL creciente, saltos en vivo, cancelable, resumen en español y limitaciones declaradas.
+- **Clasificación de dispositivos (#45):** tipo probable con confianza y señales visibles (teléfono, PC Windows, Mac, DVR/cámara, TV, impresora…), icono por tipo, corrección manual por MAC/IP y clasificación en el PDF.
+- Pendiente validación en campo en casa y CEV antes de cerrar y publicar 0.7.0. Detalle en [docs/HERRAMIENTAS-TRACEROUTE-CLASIFICACION.md](docs/HERRAMIENTAS-TRACEROUTE-CLASIFICACION.md).
+
 ## Qué hace la versión 0.6.1
 
 - **Interfaz renovada (#32):** iconos por función en insignias tonales, Inicio con héroe de la red y tarjetas organizadas con estado en pastilla, encabezados con icono en todas las pantallas y navegación con etiquetas siempre visibles; fresca, organizada y elegante, con contraste correcto en temas claro y oscuro.

@@ -122,16 +122,19 @@ import java.util.Locale
 
 
 @Composable
-fun DevicesScreen(devices: List<LanDevice>, engine: NetworkEngine, onSaveAlias: ((LanDevice, String) -> Unit)? = null) {
+fun DevicesScreen(devices: List<LanDevice>, engine: NetworkEngine, onSaveAlias: ((LanDevice, String) -> Unit)? = null, onSaveManualType: ((LanDevice, mx.cev.auditorwifi.core.DeviceKind?) -> Unit)? = null) {
     var editingDevice by remember { mutableStateOf<LanDevice?>(null) }
     var pinging by remember { mutableStateOf<LanDevice?>(null) }
+    var typingDevice by remember { mutableStateOf<LanDevice?>(null) }
     LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item { ScreenHeader(Tab.DISPOSITIVOS.icon, "Dispositivos en la red (${devices.size})", "Equipos descubiertos, alias y ping") }
         if (devices.isEmpty()) item { Text("Pulsa Auditar para buscar equipos. Android puede ocultar algunas MAC; aun así verás IP y nombre cuando responda.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
         items(devices) { device ->
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(InnerRadius)) {
                 Column(Modifier.padding(14.dp)) {
-                    Row {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconBadge(deviceTypeIcon(device), size = 40.dp)
+                        Spacer(Modifier.size(10.dp))
                         Text(device.customAlias.ifBlank { device.displayName }, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                         when {
                             device.isGateway -> Text("PUERTA DE ENLACE", color = MaterialTheme.colorScheme.primary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
@@ -143,7 +146,13 @@ fun DevicesScreen(devices: List<LanDevice>, engine: NetworkEngine, onSaveAlias: 
                     if (device.discoverySource.isNotBlank()) Text("Fuente: ${device.discoverySource}", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
                     if (device.hostname.isNotBlank()) Text(device.hostname, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     if (device.mac.isNotBlank()) Text(device.mac, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
-                    Text(device.deviceType, color = MaterialTheme.colorScheme.primary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    Text(device.classificationLabel, color = MaterialTheme.colorScheme.primary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    if (device.classification.signals.isNotEmpty()) {
+                        Text("Señales: ${device.classification.signals.joinToString("; ")}", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+                    }
+                    if (device.openPorts.isNotEmpty()) {
+                        Text("Puertos abiertos: ${device.openPorts.joinToString(", ")}", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+                    }
                     if (device.vendor.isNotBlank()) Text(device.vendor, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
                     if (device.services.isNotEmpty()) Text(device.services.joinToString(" · "), color = MaterialTheme.colorScheme.primary, fontSize = 12.sp)
                     device.latencyMs?.let { Text("Respuesta al barrido: $it ms", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp) }
@@ -158,6 +167,11 @@ fun DevicesScreen(devices: List<LanDevice>, engine: NetworkEngine, onSaveAlias: 
                                 Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.size(6.dp))
                                 Text(if (device.customAlias.isNotBlank()) "Editar alias" else "Alias")
+                            }
+                        }
+                        if (onSaveManualType != null) {
+                            OutlinedButton(onClick = { typingDevice = device }, modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp)) {
+                                Text("Tipo")
                             }
                         }
                     }
@@ -178,6 +192,52 @@ fun DevicesScreen(devices: List<LanDevice>, engine: NetworkEngine, onSaveAlias: 
     pinging?.let { device ->
         PingDeviceDialog(device = device, engine = engine, onClose = { pinging = null })
     }
+    typingDevice?.let { device ->
+        ManualTypeDialog(
+            device = device,
+            onDismiss = { typingDevice = null },
+            onSelect = { kind ->
+                onSaveManualType?.invoke(device, kind)
+                typingDevice = null
+            },
+        )
+    }
+}
+
+/** Corrección manual de tipo (#45): prevalece sobre la automática y se guarda por MAC/IP. */
+@Composable
+fun ManualTypeDialog(
+    device: LanDevice,
+    onDismiss: () -> Unit,
+    onSelect: (mx.cev.auditorwifi.core.DeviceKind?) -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Tipo de equipo") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    "Automático ahora: ${device.classificationLabel}",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp,
+                )
+                TextButton(onClick = { onSelect(null) }, modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp)) {
+                    Text("Automático (sin corrección)", Modifier.weight(1f))
+                }
+                mx.cev.auditorwifi.core.DeviceKind.entries
+                    .filter { it != mx.cev.auditorwifi.core.DeviceKind.UNKNOWN }
+                    .forEach { kind ->
+                        TextButton(onClick = { onSelect(kind) }, modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp)) {
+                            Text(kind.label, Modifier.weight(1f))
+                        }
+                    }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss, modifier = Modifier.defaultMinSize(minHeight = 48.dp)) {
+                Text("Cancelar")
+            }
+        },
+    )
 }
 
 /** Diálogo para asignar, editar o limpiar el alias personalizado de un equipo en la red local. */

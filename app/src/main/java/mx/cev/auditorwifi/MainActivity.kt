@@ -37,6 +37,8 @@ import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.WifiFind
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Handyman
+import androidx.compose.material.icons.filled.AltRoute
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Refresh
@@ -140,6 +142,8 @@ enum class Tab(val label: String, val icon: ImageVector) {
     RECORRIDO("Recorrido", Icons.Filled.Route),
     HISTORIAL("Historial", Icons.Filled.History),
     AJUSTES("Ajustes", Icons.Filled.Settings),
+    HERRAMIENTAS("Herramientas", Icons.Filled.Handyman),
+    TRACEROUTE("Traceroute", Icons.Filled.AltRoute),
 }
 
 class MainActivity : ComponentActivity() {
@@ -297,6 +301,7 @@ fun AuditorApp(viewModel: AuditorViewModel, themeId: String, onThemeChange: (Str
                     networksCount = vm.networks.size,
                     historyCount = vm.history.size,
                     updateAvailable = vm.updateState is UpdateState.Available,
+                    lastTool = vm.lastTool,
                     onSaveAlias = vm::saveAlias,
                     onPdf = {
                         scope.launch {
@@ -311,7 +316,7 @@ fun AuditorApp(viewModel: AuditorViewModel, themeId: String, onThemeChange: (Str
                 )
                 Tab.ESCANEO -> ScanScreen(vm.networks, vm.info)
                 Tab.CONEXION -> ConnectionScreen(vm.info, vm.probe, vm.trafficSample)
-                Tab.DISPOSITIVOS -> DevicesScreen(vm.devices, vm.engine, onSaveAlias = vm::saveAlias)
+                Tab.DISPOSITIVOS -> DevicesScreen(vm.devices, vm.engine, onSaveAlias = vm::saveAlias, onSaveManualType = vm::saveManualType)
                 Tab.SEGURIDAD -> SecurityScreen(vm.findings, vm.networks, vm.info)
                 Tab.RECORRIDO -> CoverageScreen(
                     running = vm.walkRunning,
@@ -336,6 +341,20 @@ fun AuditorApp(viewModel: AuditorViewModel, themeId: String, onThemeChange: (Str
                     onShareWalk = { walk ->
                         scope.launch { ReportPdf.createAndShareCoverage(context, walk) }
                     },
+                )
+                Tab.HERRAMIENTAS -> ToolsScreen(
+                    lastTool = vm.lastTool,
+                    onOpenTraceroute = { vm.openTool("Traceroute", Tab.TRACEROUTE) },
+                )
+                Tab.TRACEROUTE -> TracerouteScreen(
+                    destination = vm.tracerouteDestination,
+                    gateway = vm.info.gateway,
+                    hops = vm.tracerouteHops,
+                    running = vm.tracerouteRunning,
+                    status = vm.tracerouteStatus,
+                    onDestinationChange = vm::updateTracerouteDestination,
+                    onStart = { vm.startTraceroute(it) },
+                    onCancel = { vm.cancelTraceroute() },
                 )
                 Tab.AJUSTES -> SettingsScreen(
                     autoCheck = vm.autoCheck,

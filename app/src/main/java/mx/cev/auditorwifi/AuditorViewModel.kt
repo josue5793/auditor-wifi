@@ -28,6 +28,14 @@ import mx.cev.auditorwifi.core.CoverageStorage
 import mx.cev.auditorwifi.core.CoverageWalk
 import mx.cev.auditorwifi.core.CoverageZone
 import mx.cev.auditorwifi.core.DeviceAliasStorage
+import mx.cev.auditorwifi.core.DeviceClassifier
+import mx.cev.auditorwifi.core.DeviceKind
+import mx.cev.auditorwifi.core.TracerouteEngine
+import mx.cev.auditorwifi.core.TracerouteHop
+import mx.cev.auditorwifi.core.TracerouteParser
+import java.net.InetAddress
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import mx.cev.auditorwifi.core.Diagnosis
 import mx.cev.auditorwifi.core.Finding
 import mx.cev.auditorwifi.core.LanDevice
@@ -106,6 +114,21 @@ class AuditorViewModel(application: Application) : AndroidViewModel(application)
         private set
     var autoDownload by mutableStateOf(updater.autoDownload)
         private set
+    // Herramientas (#41) y traceroute (#44/#46): estado en ViewModel,
+    // sobrevive rotación; la última herramienta se recuerda entre sesiones.
+    private val toolsPrefs = context.getSharedPreferences("tools", android.content.Context.MODE_PRIVATE)
+    var lastTool by mutableStateOf(toolsPrefs.getString("lastTool", "") ?: "")
+        private set
+    var tracerouteDestination by mutableStateOf("8.8.8.8")
+        private set
+    var tracerouteHops by mutableStateOf<List<TracerouteHop>>(emptyList())
+        private set
+    var tracerouteRunning by mutableStateOf(false)
+        private set
+    var tracerouteStatus by mutableStateOf("Elige un destino y pulsa Iniciar traceroute.")
+        private set
+    private val tracerouteEngine = TracerouteEngine()
+    private var tracerouteJob: Job? = null
 
     private var auditJob: Job? = null
     private var walkJob: Job? = null
@@ -398,6 +421,83 @@ class AuditorViewModel(application: Application) : AndroidViewModel(application)
         lastWalkSample = null
         walkZoneName = "Zona 1"
         status = "Recorrido cancelado sin guardar."
+        persistAuditDraft()
+    }
+
+    fun openTool(name: String, target: Tab) {
+        lastTool = name
+        toolsPrefs.edit().putString("lastTool", name).apply()
+        selectTab(target)
+    }
+
+    fun updateTracerouteDestination(value: String) {
+        tracerouteDestination = value
+    }
+
+    fun startTraceroute(destination: String = tracerouteDestination) {
+        val dest = destination.trim()
+        tracerouteDestination = dest
+        if (!TracerouteParser.isValidDestination(dest)) {
+            tracerouteStatus = "Destino no válido: escribe una IP o un nombre de host sin espacios."
+            return
+        }
+        if (tracerouteRunning) return
+        lastTool = "Traceroute"
+        toolsPrefs.edit().putString("lastTool", lastTool).apply()
+        tracerouteHops = emptyList()
+        tracerouteRunning = true
+        tracerouteStatus = "Midiendo saltos hacia $dest…"
+        tracerouteJob = viewModelScope.launch {
+            try {
+                val hops = tracerouteEngine.run(dest) { partial ->
+                    tracerouteHops = partial
+                    resolveHopNames(partial)
+                }
+                tracerouteHops = hops
+                tracerouteStatus = TracerouteParser.summarize(hops, dest)
+            } catch (e: CancellationException) {
+                tracerouteStatus = "Traceroute cancelado en el salto ${tracerouteHops.size}."
+                throw e
+            } catch (e: Exception) {
+                tracerouteStatus = "Error en el traceroute: ${e.message}"
+            } finally {
+                tracerouteRunning = false
+            }
+        }
+    }
+
+    fun cancelTraceroute() {
+        tracerouteEngine.cancel()
+        tracerouteJob?.cancel()
+    }
+
+    /** Resolución inversa opcional y asíncrona; no bloquea la lista (#44). */
+    private fun resolveHopNames(hops: List<TracerouteHop>) {
+        hops.filter { it.ip != null && it.hostname == null }.forEach { hop ->
+            viewModelScope.launch {
+                val name = withContext(Dispatchers.IO) {
+                    runCatching { InetAddress.getByName(hop.ip).canonicalHostName }
+                        .getOrNull()?.takeIf { it != hop.ip }
+                }
+                if (name != null) {
+                    tracerouteHops = tracerouteHops.map {
+                        if (it.number == hop.number && it.ip == hop.ip) it.copy(hostname = name) else it
+                    }
+                }
+            }
+        }
+    }
+
+    /** Corrección manual de tipo (#45); null vuelve a clasificación automática. */
+    fun saveManualType(device: LanDevice, kind: DeviceKind?) {
+        aliasStorage.setManualType(device.mac, device.ip, kind?.name ?: "")
+        devices = devices.map {
+            if (it.ip == device.ip && it.mac == device.mac) {
+                val updated = it.copy(manualType = kind?.name ?: "")
+                val classification = DeviceClassifier.classify(updated, kind)
+                updated.copy(classification = classification, deviceType = classification.kind.label)
+            } else it
+        }
         persistAuditDraft()
     }
 
