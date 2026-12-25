@@ -58,6 +58,13 @@ class NetworkEngine(context: Context) {
     private var callbackWifiInfo: WifiInfo? = null
 
     init {
+        registerLocationInfoCallback()
+    }
+
+    // Solo se registra en API 31+; el flag exige permiso de ubicación,
+    // que la app ya pide en runtime y ssidPermissionGranted() verifica.
+    @SuppressLint("NewApi", "MissingPermission")
+    private fun registerLocationInfoCallback() {
         if (Build.VERSION.SDK_INT >= 31) {
             runCatching {
                 val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
