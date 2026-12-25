@@ -73,6 +73,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -432,12 +434,12 @@ fun AuditorApp(themeId: String, onThemeChange: (String) -> Unit) {
         },
         bottomBar = {
             NavigationBar(containerColor = Surface) {
-                Tab.entries.forEach { item ->
+                listOf(Tab.INICIO, Tab.DISPOSITIVOS, Tab.RECORRIDO, Tab.AJUSTES).forEach { item ->
                     NavigationBarItem(
                         selected = tab == item,
                         onClick = { tab = item },
                         icon = { Icon(item.icon, contentDescription = item.label) },
-                        label = { Text(item.label, fontSize = 10.sp) },
+                        label = { Text(item.label, fontSize = 12.sp) },
                     )
                 }
             }
@@ -469,6 +471,8 @@ fun AuditorApp(themeId: String, onThemeChange: (String) -> Unit) {
             }
             when (tab) {
                 Tab.INICIO -> HomeScreen(info, score, findings, devices, status, loading, engine, onAudit = { startAudit() },
+                    onNavigate = { tab = it }, networksCount = networks.size, historyCount = history.size,
+                    updateAvailable = updateState is UpdateState.Available,
                     onSaveAlias = onSaveAlias,
                     onPdf = {
                         scope.launch {
@@ -583,6 +587,10 @@ fun HomeScreen(
     engine: NetworkEngine,
     onAudit: () -> Unit,
     onSaveAlias: ((LanDevice, String) -> Unit)? = null,
+    onNavigate: (Tab) -> Unit = {},
+    networksCount: Int = 0,
+    historyCount: Int = 0,
+    updateAvailable: Boolean = false,
     onPdf: () -> Unit,
 ) {
     var locating by remember { mutableStateOf<LanDevice?>(null) }
@@ -621,6 +629,32 @@ fun HomeScreen(
                 }
             }
         }
+
+        item {
+            Text("Funciones", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(8.dp))
+            FeatureCard(Tab.INICIO, "Auditoría completa", "Puntaje, hallazgos y reporte de esta red", score?.let { "Último puntaje: $it/100" } ?: status, large = true) { onAudit() }
+            Spacer(Modifier.height(10.dp))
+            FeatureCard(Tab.RECORRIDO, "Recorrido de cobertura", "Camina el sitio y marca la señal por zona", "Detecta puntos muertos y roaming", large = true) { onNavigate(Tab.RECORRIDO) }
+            Spacer(Modifier.height(10.dp))
+            val features = listOf(
+                Triple(Tab.ESCANEO, "Redes y canales", if (networksCount>0) "$networksCount redes cercanas" else "Escanea vecinos e interferencia"),
+                Triple(Tab.CONEXION, "Conexión y tráfico", "Señal, velocidad, subida y tráfico en vivo"),
+                Triple(Tab.DISPOSITIVOS, "Dispositivos y ping", if (devices.isNotEmpty()) "${devices.size} equipos encontrados" else "Descubre, localiza y haz ping"),
+                Triple(Tab.SEGURIDAD, "Seguridad", if (findings.isNotEmpty()) "${findings.size} hallazgos" else "Cifrado, WPS y riesgos"),
+                Triple(Tab.HISTORIAL, "Historial y PDF", if (historyCount>0) "$historyCount auditorías guardadas" else "Auditorías, recorridos y reportes"),
+                Triple(Tab.AJUSTES, "Ajustes y actualización", if (updateAvailable) "Actualización disponible" else "Tema y actualizador"),
+            )
+            features.chunked(2).forEach { row ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    row.forEach { (target,title,desc) ->
+                        Box(Modifier.weight(1f)) { FeatureCard(target,title,desc,"") { onNavigate(target) } }
+                    }
+                    if (row.size==1) Spacer(Modifier.weight(1f))
+                }
+                Spacer(Modifier.height(10.dp))
+            }
+        }
         item {
             DeviceLocatorSection(
                 devices = devices,
@@ -638,6 +672,25 @@ fun HomeScreen(
     }
     pinging?.let { device ->
         PingDeviceDialog(device = device, engine = engine, onClose = { pinging = null })
+    }
+}
+
+
+@Composable
+fun FeatureCard(tab: Tab, title: String, description: String, status: String, large: Boolean = false, onClick: () -> Unit) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = Surface, contentColor = MaterialTheme.colorScheme.onSurface),
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = if (large) 96.dp else 128.dp)
+            .semantics { contentDescription = "$title. $description. $status" }
+            .clickable { onClick() },
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Icon(tab.icon, contentDescription = null, tint = Accent, modifier = Modifier.size(if (large) 34.dp else 30.dp))
+            Text(title, fontWeight = FontWeight.Bold, fontSize = if (large) 19.sp else 16.sp)
+            Text(description, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+            if (status.isNotBlank()) Text(status, color = Accent, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+        }
     }
 }
 

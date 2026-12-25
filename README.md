@@ -4,6 +4,10 @@ Auditoría profesional de redes wifi para técnicos e instaladores, en español 
 
 No solo mide tu red: te dice qué está mal y cómo arreglarlo.
 
+## Qué hace la versión 0.5.1
+
+- Pantalla de inicio con tarjetas para todas las funciones (#24): auditoría y recorrido grandes, rejilla de 2 columnas para redes/canales, conexión/tráfico, dispositivos/ping, seguridad, historial/PDF y ajustes/actualización, con estado rápido, accesibilidad y barra inferior reducida a Inicio, Equipos, Recorrido y Ajustes.
+
 ## Qué hace la versión 0.5.0
 
 - **Diagnóstico rápido** con puntuación y semáforo de estado.
