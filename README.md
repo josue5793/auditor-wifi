@@ -4,6 +4,10 @@ Auditoría profesional de redes wifi para técnicos e instaladores, en español 
 
 No solo mide tu red: te dice qué está mal y cómo arreglarlo.
 
+## Qué hace la versión 0.6.0
+
+- **Arquitectura (#9):** estado en ViewModel que sobrevive rotación; auditoría y recorrido restaurables si Android mata el proceso (el recorrido guarda muestras y zonas cada 2 s y continúa al reabrir); pantallas partidas por archivo y tema sin colores globales mutables, legible en claro y oscuro.
+
 ## Qué hace la versión 0.5.2
 
 - **Mediciones veraces (#21):** avisos de auditoría acumulados y en el PDF, latencia del barrido sin hostname ni puertos, mDNS/SSDP con MulticastLock, ping con texto y timeout honestos, subida medida hasta la respuesta del servidor, botón Cancelar, tráfico etiquetado como total del teléfono y conexión fijada a la red wifi.
