@@ -4,6 +4,10 @@ Auditoría profesional de redes wifi para técnicos e instaladores, en español 
 
 No solo mide tu red: te dice qué está mal y cómo arreglarlo.
 
+## Qué hace la versión 0.6.1
+
+- **Interfaz renovada (#32):** iconos por función en insignias tonales, Inicio con héroe de la red y tarjetas organizadas con estado en pastilla, encabezados con icono en todas las pantallas y navegación con etiquetas siempre visibles; fresca, organizada y elegante, con contraste correcto en temas claro y oscuro.
+
 ## Qué hace la versión 0.6.0
 
 - **Arquitectura (#9):** estado en ViewModel que sobrevive rotación; auditoría y recorrido restaurables si Android mata el proceso (el recorrido guarda muestras y zonas cada 2 s y continúa al reabrir); pantallas partidas por archivo y tema sin colores globales mutables, legible en claro y oscuro.
