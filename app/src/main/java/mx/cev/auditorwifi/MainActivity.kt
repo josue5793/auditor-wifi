@@ -81,6 +81,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -97,6 +99,7 @@ import mx.cev.auditorwifi.core.RoamingEvent
 import mx.cev.auditorwifi.core.Diagnosis
 import mx.cev.auditorwifi.core.Finding
 import mx.cev.auditorwifi.core.LanDevice
+import mx.cev.auditorwifi.core.MeasurementNotes
 import mx.cev.auditorwifi.core.NetworkEngine
 import mx.cev.auditorwifi.core.PingState
 import mx.cev.auditorwifi.core.PingStats
@@ -182,6 +185,8 @@ fun AuditorApp(themeId: String, onThemeChange: (String) -> Unit) {
     var trafficSample by remember { mutableStateOf<TrafficSample?>(null) }
     var tab by remember { mutableStateOf(Tab.INICIO) }
     var loading by remember { mutableStateOf(false) }
+    var auditJob by remember { mutableStateOf<Job?>(null) }
+    var auditWarnings by remember { mutableStateOf<List<String>>(emptyList()) }
     var status by remember { mutableStateOf("Listo para auditar") }
     var info by remember { mutableStateOf(ConnectionInfo()) }
     var networks by remember { mutableStateOf<List<WifiNetwork>>(emptyList()) }
@@ -227,23 +232,28 @@ fun AuditorApp(themeId: String, onThemeChange: (String) -> Unit) {
             return
         }
         loading = true
+        // #21: los avisos se acumulan y se muestran al final; antes el
+        // siguiente mensaje de progreso los sobrescribía sin verse.
+        val warnings = mutableListOf<String>()
+        auditWarnings = emptyList()
         try {
             status = "Escaneando redes cercanas…"
             info = engine.connectionInfo()
             val scanOutcome = engine.scan()
             networks = scanOutcome.networks
             if (scanOutcome.stale) {
-                status = "Android limitó el escaneo: las redes mostradas pueden ser de hace unos minutos. Espera unos segundos y reintenta para datos frescos."
+                warnings += "Android limitó el escaneo: las redes mostradas pueden ser de hace unos minutos. Espera unos segundos y reintenta para datos frescos."
             }
             status = "Midiendo latencia y velocidad…"
             probe = engine.probe(info.gateway)
             status = "Escaneando tu red local para localizar dispositivos. Hazlo solo en redes propias o con permiso…"
             devices = engine.discoverDevices(info, aliasStorage)
-            engine.lastDiscoveryWarning?.let { status = it }
+            engine.lastDiscoveryWarning?.let { warnings += it }
             val (s, f) = Diagnosis.evaluate(info, networks, probe, devices)
             score = s
             findings = f
-            status = "Auditoría completa"
+            auditWarnings = warnings.toList()
+            status = MeasurementNotes.statusWithWarnings("Auditoría completa", warnings)
             if (save) {
                 val snapshot = AuditSnapshot(
                     id = System.currentTimeMillis(),
@@ -259,8 +269,13 @@ fun AuditorApp(themeId: String, onThemeChange: (String) -> Unit) {
                 storage.save(snapshot)
                 history = storage.load()
             }
+        } catch (e: CancellationException) {
+            auditWarnings = warnings.toList()
+            status = MeasurementNotes.statusWithWarnings("Auditoría cancelada", warnings)
+            throw e
         } catch (e: Exception) {
-            status = "Error durante la auditoría: ${e.message}"
+            auditWarnings = warnings.toList()
+            status = MeasurementNotes.statusWithWarnings("Error durante la auditoría: ${e.message}", warnings)
         } finally {
             loading = false
         }
@@ -359,7 +374,7 @@ fun AuditorApp(themeId: String, onThemeChange: (String) -> Unit) {
             if (pendingWalk) {
                 pendingWalk = false
                 startWalk()
-            } else scope.launch { runAudit() }
+            } else auditJob = scope.launch { runAudit() }
         } else {
             pendingWalk = false
             status = "Sin permiso no puedo escanear redes wifi ni identificar el SSID. Concede el permiso de ubicación/dispositivos cercanos para auditar."
@@ -380,7 +395,7 @@ fun AuditorApp(themeId: String, onThemeChange: (String) -> Unit) {
     }
 
     fun startAudit() {
-        if (hasPermissions()) scope.launch { runAudit() } else requestPermissions()
+        if (hasPermissions()) auditJob = scope.launch { runAudit() } else requestPermissions()
     }
 
     LaunchedEffect(Unit) {
@@ -465,14 +480,17 @@ fun AuditorApp(themeId: String, onThemeChange: (String) -> Unit) {
             )
             if (loading) {
                 LinearProgressIndicator(Modifier.fillMaxWidth())
-                Text(status, Modifier.padding(16.dp), color = Accent)
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(status, Modifier.weight(1f), color = Accent)
+                    TextButton(onClick = { auditJob?.cancel() }) { Text("Cancelar") }
+                }
             }
             when (tab) {
                 Tab.INICIO -> HomeScreen(info, score, findings, devices, status, loading, engine, onAudit = { startAudit() },
                     onSaveAlias = onSaveAlias,
                     onPdf = {
                         scope.launch {
-                            ReportPdf.createAndShare(context, info, score ?: 0, findings, networks, devices, probe, latestWalk?.takeIf { it.ssid == info.ssid })
+                            ReportPdf.createAndShare(context, info, score ?: 0, findings, networks, devices, probe, latestWalk?.takeIf { it.ssid == info.ssid }, auditWarnings)
                         }
                     })
                 Tab.ESCANEO -> ScanScreen(networks, info)
@@ -825,7 +843,7 @@ fun PingDeviceDialog(device: LanDevice, engine: NetworkEngine, onClose: () -> Un
                 }
                 Text(stats.lastAnswerLabel(nowMs), color = Color.LightGray)
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Ping continuo cada 1 s", Modifier.weight(1f))
+                    Text("Ping continuo (cada 1 s si responde)", Modifier.weight(1f))
                     Switch(checked = continuous, onCheckedChange = { continuous = it })
                 }
                 if (!continuous) {
@@ -834,7 +852,7 @@ fun PingDeviceDialog(device: LanDevice, engine: NetworkEngine, onClose: () -> Un
                     }
                 }
                 Text(
-                    "En Android sin root el ICMP puede estar limitado; si no responde, la app prueba TCP a puertos comunes e indica el método usado.",
+                    "En Android sin root el ICMP puede estar limitado; si no responde, la app prueba TCP a puertos comunes e indica el método usado. Sin respuesta, cada intento puede tardar unos segundos, así que el ciclo no es de 1 s.",
                     color = Color.LightGray, fontSize = 12.sp,
                 )
             }
@@ -963,14 +981,14 @@ fun ConnectionScreen(info: ConnectionInfo, probe: ProbeResult?, trafficSample: T
         item {
             Card(colors = CardDefaults.cardColors(containerColor = Surface), shape = RoundedCornerShape(12.dp)) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Tráfico local en vivo (este teléfono)", fontWeight = FontWeight.Bold)
+                    Text("Tráfico total del teléfono en vivo", fontWeight = FontWeight.Bold)
                     val formatRate: (Double) -> String = { mbps ->
                         if (mbps >= 1.0) "%.2f Mbps".format(mbps) else "%.0f KB/s".format(mbps * 125.0)
                     }
                     DataRow("Bajada actual", trafficSample?.let { formatRate(it.rxMbps) } ?: "Midiendo...")
                     DataRow("Subida actual", trafficSample?.let { formatRate(it.txMbps) } ?: "Midiendo...")
                     Text(
-                        "En Android 10+, el tráfico de otros equipos requiere integración con el router.",
+                        "Es el tráfico de todo el teléfono (wifi + datos móviles, todas las apps), no solo de esta red. En Android 10+, el tráfico de otros equipos requiere integración con el router.",
                         color = Color.Gray,
                         fontSize = 12.sp,
                     )
@@ -1013,7 +1031,7 @@ fun DevicesScreen(devices: List<LanDevice>, engine: NetworkEngine, onSaveAlias: 
                     Text(device.deviceType, color = Accent, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                     if (device.vendor.isNotBlank()) Text(device.vendor, color = Color.LightGray, fontSize = 13.sp)
                     if (device.services.isNotEmpty()) Text(device.services.joinToString(" · "), color = Accent, fontSize = 12.sp)
-                    device.latencyMs?.let { Text("Respuesta: $it ms", color = Color.Gray, fontSize = 12.sp) }
+                    device.latencyMs?.let { Text("Respuesta al barrido: $it ms", color = Color.Gray, fontSize = 12.sp) }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(onClick = { pinging = device }, modifier = Modifier.weight(1f)) { Text("Ping") }
                         if (onSaveAlias != null) {

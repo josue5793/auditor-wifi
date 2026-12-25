@@ -66,6 +66,7 @@ data class LanDevice(
     val hostname: String = "",
     val mac: String = "",
     val vendor: String = "",
+    /** Tiempo de respuesta al barrido (ICMP o TCP), sin hostname ni puertos (#21). */
     val latencyMs: Long? = null,
     val isGateway: Boolean = false,
     val isSelf: Boolean = false,

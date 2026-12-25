@@ -118,7 +118,15 @@ class NetworkEngine(context: Context) {
     fun connectionInfo(): ConnectionInfo {
         // #7: fuente moderna ConnectivityManager/LinkProperties; dhcpInfo solo fallback.
         val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-        val network = cm?.activeNetwork
+        // #21: fijar la red con transporte wifi; activeNetwork puede ser VPN o
+        // datos móviles y mezclar gateway/DNS de otra red con el SSID wifi.
+        val network = cm?.let { manager ->
+            @Suppress("DEPRECATION")
+            manager.allNetworks.firstOrNull { candidate ->
+                manager.getNetworkCapabilities(candidate)
+                    ?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+            } ?: manager.activeNetwork
+        }
         val caps = network?.let { cm.getNetworkCapabilities(it) }
         val link = network?.let { cm.getLinkProperties(it) }
         val onWifi = caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
@@ -294,17 +302,17 @@ class NetworkEngine(context: Context) {
                 }
                 output.flush()
             }
-            val end = System.nanoTime()
+            // #21: el reloj corre hasta que el servidor responde, no hasta
+            // escribir en el socket local (eso sobreestimaba la subida).
             runCatching { conn.responseCode }
+            val end = System.nanoTime()
             val measuredBytes = if (warmupNanos > 0 && sent > warmupBytes) sent - warmupBytes else sent
             val measuredSeconds = if (warmupNanos > 0 && sent > warmupBytes) {
                 (end - warmupNanos) / 1_000_000_000.0
             } else {
                 (end - start) / 1_000_000_000.0
             }
-            if (measuredBytes > 0 && measuredSeconds > 0) {
-                measuredBytes * 8.0 / measuredSeconds / 1_000_000.0
-            } else null
+            MeasurementNotes.speedMbps(measuredBytes, measuredSeconds)
         } finally {
             runCatching { conn.disconnect() }
         }
@@ -460,8 +468,24 @@ class NetworkEngine(context: Context) {
             if (firstHost <= network) firstHost = network + 1
         }
         val arp = readArpTable()
-        val mdnsNames = discoverMdns()
-        val ssdpNames = discoverSsdp()
+        // #21: sin MulticastLock muchos teléfonos filtran el multicast y
+        // mDNS/SSDP no reciben respuestas. Se adquiere solo durante el
+        // descubrimiento y ambos corren en paralelo (~2.2 s, no ~3.8 s).
+        val multicastLock = runCatching {
+            wifi.createMulticastLock("auditor-wifi-discovery").apply {
+                setReferenceCounted(false)
+                acquire()
+            }
+        }.getOrNull()
+        val (mdnsNames, ssdpNames) = try {
+            coroutineScope {
+                val mdns = async { discoverMdns() }
+                val ssdp = async { discoverSsdp() }
+                mdns.await() to ssdp.await()
+            }
+        } finally {
+            runCatching { if (multicastLock?.isHeld == true) multicastLock.release() }
+        }
         val semaphore = Semaphore(32)
         coroutineScope {
             (0 until totalHosts).map { offset ->
@@ -469,11 +493,15 @@ class NetworkEngine(context: Context) {
                     semaphore.withPermit {
                         withTimeoutOrNull(10_000) {
                             val ip = longToIp(firstHost + offset)
-                            val start = System.nanoTime()
+                            // #21: latencyMs = solo el tiempo de respuesta al
+                            // barrido (ICMP o TCP), sin hostname ni puertos.
+                            val icmpStart = System.nanoTime()
                             val icmpOk = runCatching {
                                 InetAddress.getByName(ip).isReachable(450)
                             }.getOrDefault(false)
-                            val tcpOk = !icmpOk && tcpLatency(ip, listOf(80, 443, 22, 53, 8080)) != null
+                            val icmpMs = if (icmpOk) (System.nanoTime() - icmpStart) / 1_000_000 else null
+                            val tcpMs = if (!icmpOk) tcpLatency(ip, listOf(80, 443, 22, 53, 8080)) else null
+                            val tcpOk = tcpMs != null
                             val reachable = icmpOk || tcpOk
                             val mac = arp[ip].orEmpty()
                             val mdnsName = mdnsNames[ip].orEmpty()
@@ -499,7 +527,7 @@ class NetworkEngine(context: Context) {
                                     hostname = hostname,
                                     mac = mac,
                                     vendor = vendor,
-                                    latencyMs = (System.nanoTime() - start) / 1_000_000,
+                                    latencyMs = icmpMs ?: tcpMs,
                                     isGateway = ip == info.gateway,
                                     isSelf = ip == info.ip,
                                     deviceType = deviceTypeOf(
@@ -545,7 +573,7 @@ class NetworkEngine(context: Context) {
         for (port in listOf(80, 443, 53, 22, 8080, 8443, 3389, 445, 554, 9100)) {
             val start = System.nanoTime()
             val connected = try {
-                Socket().use { it.connect(InetSocketAddress(ip, port), 700) }
+                Socket().use { it.connect(InetSocketAddress(ip, port), 400) }
                 true
             } catch (_: Exception) {
                 false
