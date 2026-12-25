@@ -36,6 +36,8 @@ import mx.cev.auditorwifi.core.NetworkEngine
 import mx.cev.auditorwifi.core.ProbeResult
 import mx.cev.auditorwifi.core.RoamingEvent
 import mx.cev.auditorwifi.core.Severity
+import mx.cev.auditorwifi.core.TracerouteEngine
+import mx.cev.auditorwifi.core.TracerouteHop
 import mx.cev.auditorwifi.core.TrafficSample
 import mx.cev.auditorwifi.core.WifiNetwork
 import mx.cev.auditorwifi.update.UpdateManager
@@ -106,6 +108,21 @@ class AuditorViewModel(application: Application) : AndroidViewModel(application)
         private set
     var autoDownload by mutableStateOf(updater.autoDownload)
         private set
+
+    // Herramientas (#41) y traceroute (#44)
+    private val toolsPrefs = context.getSharedPreferences("tools", android.content.Context.MODE_PRIVATE)
+    private val tracerouteEngine = TracerouteEngine()
+    var lastTool by mutableStateOf(toolsPrefs.getString("last_tool", null))
+        private set
+    var tracerouteDestination by mutableStateOf("8.8.8.8")
+        private set
+    var tracerouteRunning by mutableStateOf(false)
+        private set
+    var tracerouteHops by mutableStateOf<List<TracerouteHop>>(emptyList())
+        private set
+    var tracerouteSummary by mutableStateOf("")
+        private set
+    private var tracerouteJob: Job? = null
 
     private var auditJob: Job? = null
     private var walkJob: Job? = null
@@ -482,4 +499,49 @@ class AuditorViewModel(application: Application) : AndroidViewModel(application)
         autoDownload = value
         updater.autoDownload = value
     }
+
+    // --- Herramientas (#41) y traceroute (#44) ---
+
+    private fun markToolUsed(name: String) {
+        lastTool = name
+        toolsPrefs.edit().putString("last_tool", name).apply()
+    }
+
+    fun openTools() = selectTab(Tab.HERRAMIENTAS)
+
+    fun openTraceroute() {
+        markToolUsed("Traceroute")
+        selectTab(Tab.TRACEROUTE)
+    }
+
+    fun updateTracerouteDestination(value: String) {
+        tracerouteDestination = value
+    }
+
+    fun startTraceroute() {
+        if (tracerouteRunning) return
+        markToolUsed("Traceroute")
+        tracerouteRunning = true
+        tracerouteHops = emptyList()
+        tracerouteSummary = ""
+        tracerouteJob = viewModelScope.launch {
+            try {
+                val result = tracerouteEngine.run(tracerouteDestination) { hop ->
+                    tracerouteHops = tracerouteHops + hop
+                }
+                tracerouteSummary = result.summary
+            } catch (e: CancellationException) {
+                tracerouteSummary = "Traceroute cancelado. " +
+                    if (tracerouteHops.isEmpty()) "No se midió ningún salto."
+                    else "Se conservaron los ${tracerouteHops.size} salto(s) ya medidos."
+                throw e
+            } catch (e: Exception) {
+                tracerouteSummary = "No se pudo completar el traceroute: ${e.message ?: "error desconocido"}."
+            } finally {
+                tracerouteRunning = false
+            }
+        }
+    }
+
+    fun cancelTraceroute() = tracerouteJob?.cancel()
 }

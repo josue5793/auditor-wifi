@@ -5,6 +5,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -36,6 +37,8 @@ import androidx.compose.material.icons.filled.FactCheck
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.WifiFind
+import androidx.compose.material.icons.filled.AltRoute
+import androidx.compose.material.icons.filled.Handyman
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.PictureAsPdf
@@ -140,6 +143,8 @@ enum class Tab(val label: String, val icon: ImageVector) {
     RECORRIDO("Recorrido", Icons.Filled.Route),
     HISTORIAL("Historial", Icons.Filled.History),
     AJUSTES("Ajustes", Icons.Filled.Settings),
+    HERRAMIENTAS("Herramientas", Icons.Filled.Handyman),
+    TRACEROUTE("Traceroute", Icons.Filled.AltRoute),
 }
 
 class MainActivity : ComponentActivity() {
@@ -219,6 +224,10 @@ fun AuditorApp(viewModel: AuditorViewModel, themeId: String, onThemeChange: (Str
         }
     }
 
+    // Regreso dentro de Herramientas sin salir de la app (#41).
+    BackHandler(enabled = vm.tab == Tab.TRACEROUTE) { vm.selectTab(Tab.HERRAMIENTAS) }
+    BackHandler(enabled = vm.tab == Tab.HERRAMIENTAS) { vm.selectTab(Tab.INICIO) }
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -294,6 +303,8 @@ fun AuditorApp(viewModel: AuditorViewModel, themeId: String, onThemeChange: (Str
                     vm.info, vm.score, vm.findings, vm.devices, vm.status, vm.loading, vm.engine,
                     onAudit = { startAudit() },
                     onNavigate = { vm.selectTab(it) },
+                    lastTool = vm.lastTool,
+                    onOpenTools = { vm.openTools() },
                     networksCount = vm.networks.size,
                     historyCount = vm.history.size,
                     updateAvailable = vm.updateState is UpdateState.Available,
@@ -336,6 +347,17 @@ fun AuditorApp(viewModel: AuditorViewModel, themeId: String, onThemeChange: (Str
                     onShareWalk = { walk ->
                         scope.launch { ReportPdf.createAndShareCoverage(context, walk) }
                     },
+                )
+                Tab.HERRAMIENTAS -> ToolsScreen(onOpenTraceroute = { vm.openTraceroute() })
+                Tab.TRACEROUTE -> TracerouteScreen(
+                    destination = vm.tracerouteDestination,
+                    onDestinationChange = { vm.updateTracerouteDestination(it) },
+                    gateway = vm.info.gateway,
+                    running = vm.tracerouteRunning,
+                    hops = vm.tracerouteHops,
+                    summary = vm.tracerouteSummary,
+                    onStart = { vm.startTraceroute() },
+                    onCancel = { vm.cancelTraceroute() },
                 )
                 Tab.AJUSTES -> SettingsScreen(
                     autoCheck = vm.autoCheck,

@@ -45,6 +45,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.filled.Handyman
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.PictureAsPdf
@@ -145,6 +146,8 @@ fun HomeScreen(
     onAudit: () -> Unit,
     onSaveAlias: ((LanDevice, String) -> Unit)? = null,
     onNavigate: (Tab) -> Unit = {},
+    lastTool: String? = null,
+    onOpenTools: () -> Unit = {},
     networksCount: Int = 0,
     historyCount: Int = 0,
     updateAvailable: Boolean = false,
@@ -202,6 +205,12 @@ fun HomeScreen(
             FeatureCard(Tab.INICIO, "Auditoría completa", "Puntaje, hallazgos y reporte de esta red", score?.let { "Último puntaje: $it/100" } ?: status, large = true) { onAudit() }
             Spacer(Modifier.height(10.dp))
             FeatureCard(Tab.RECORRIDO, "Recorrido de cobertura", "Camina el sitio y marca la señal por zona", "Detecta puntos muertos y roaming", large = true) { onNavigate(Tab.RECORRIDO) }
+            Spacer(Modifier.height(10.dp))
+            FeatureCard(
+                Tab.HERRAMIENTAS, "Herramientas", "Traceroute, DNS y encendido remoto",
+                lastTool?.let { "Última usada: $it" } ?: "Diagnóstico fino de técnico",
+                large = true,
+            ) { onOpenTools() }
             Spacer(Modifier.height(10.dp))
             val features = listOf(
                 Triple(Tab.ESCANEO, "Redes y canales", if (networksCount>0) "$networksCount redes cercanas" else "Escanea vecinos e interferencia"),
