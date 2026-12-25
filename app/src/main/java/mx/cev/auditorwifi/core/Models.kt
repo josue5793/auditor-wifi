@@ -39,11 +39,27 @@ data class ProbeResult(
     val internetLatencyMs: Long? = null,
     val packetLossPercent: Int? = null,
     val downloadMbps: Double? = null,
+    /** Velocidad estimada de subida a internet en Mbps. */
+    val uploadMbps: Double? = null,
     val dnsLatencyMs: Long? = null,
     /** Variación de latencia a internet en ms (#8). */
     val jitterMs: Long? = null,
     val internetLatencyMinMs: Long? = null,
 )
+
+/**
+ * Muestra puntual de tráfico de red (tasas instantáneas y acumulados totales).
+ */
+data class TrafficSample(
+    val rxBytesPerSec: Long = 0L,
+    val txBytesPerSec: Long = 0L,
+    val rxTotalBytes: Long = 0L,
+    val txTotalBytes: Long = 0L,
+    val timestampMs: Long = 0L,
+) {
+    val rxMbps: Double get() = rxBytesPerSec * 8.0 / 1_000_000.0
+    val txMbps: Double get() = txBytesPerSec * 8.0 / 1_000_000.0
+}
 
 data class LanDevice(
     val ip: String,
@@ -55,9 +71,15 @@ data class LanDevice(
     val isSelf: Boolean = false,
     val deviceType: String = "Desconocido",
     val services: List<String> = emptyList(),
+    /** Alias personalizado asignado por el usuario para identificar el dispositivo. */
+    val customAlias: String = "",
+    /** Fuente o protocolo mediante el cual se descubrió el dispositivo (p. ej. ARP, mDNS, ping). */
+    val discoverySource: String = "",
+    /** Nombre de fábrica anunciado por el dispositivo (p. ej. vía mDNS, SSDP o NetBIOS). */
+    val factoryName: String = "",
 ) {
-    val identified: Boolean get() = deviceType != "Desconocido" || hostname.isNotBlank() || vendor.isNotBlank()
-    val displayName: String get() = hostname.ifBlank { if (vendor.isNotBlank()) "$vendor · $deviceType" else deviceType }
+    val identified: Boolean get() = customAlias.isNotBlank() || factoryName.isNotBlank() || deviceType != "Desconocido" || hostname.isNotBlank() || vendor.isNotBlank()
+    val displayName: String get() = customAlias.ifBlank { factoryName.ifBlank { hostname.ifBlank { if (vendor.isNotBlank()) "$vendor · $deviceType" else deviceType } } }
 }
 
 data class Finding(

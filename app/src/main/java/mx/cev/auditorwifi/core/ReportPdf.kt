@@ -13,6 +13,11 @@ import java.util.Date
 import java.util.Locale
 
 object ReportPdf {
+    /**
+     * Genera y comparte el reporte PDF de auditoría incluyendo métricas de conectividad
+     * (bajada, subida, jitter y resolución DNS) y el inventario detallado de dispositivos
+     * con alias, nombre de fábrica, fuente de descubrimiento, latencia y servicios.
+     */
     fun createAndShare(
         context: Context,
         info: ConnectionInfo,
@@ -21,6 +26,7 @@ object ReportPdf {
         networks: List<WifiNetwork>,
         devices: List<LanDevice>,
         probe: ProbeResult?,
+        coverageWalk: CoverageWalk? = null,
     ) {
         val dir = File(context.filesDir, "reports").apply { mkdirs() }
         val file = File(dir, "auditoria-wifi-${System.currentTimeMillis()}.pdf")
@@ -61,7 +67,9 @@ object ReportPdf {
         probe?.let {
             line("Latencia puerta de enlace: ${it.gatewayLatencyMs?.let { v -> "$v ms" } ?: "sin respuesta"}")
             line("Latencia internet: ${it.internetLatencyMs?.let { v -> "$v ms" } ?: "sin respuesta"}   Pérdida: ${it.packetLossPercent ?: "-"} %")
+            line("Jitter: ${it.jitterMs?.let { v -> "$v ms" } ?: "no medido"}   Resolución DNS: ${it.dnsLatencyMs?.let { v -> "$v ms" } ?: "no medida"}")
             line("Velocidad de bajada: ${it.downloadMbps?.let { v -> "%.1f Mbps".format(v) } ?: "no medida"}")
+            line("Velocidad de subida: ${it.uploadMbps?.let { v -> "%.1f Mbps".format(v) } ?: "no medida"}")
         }
         y += 8f
         line("Hallazgos y recomendaciones", headPaint, 22f)
@@ -77,6 +85,24 @@ object ReportPdf {
             if (finding.recommendation.isNotBlank()) line("    Recomendación: ${finding.recommendation}", smallPaint, 15f)
             y += 4f
         }
+        coverageWalk?.let { walk ->
+            y += 8f
+            line("Recorrido de cobertura por zonas", headPaint, 22f)
+            line("Red: ${walk.ssid} · ${walk.zones.size} zonas · ${walk.sampleCount} mediciones · Puntuación del recorrido: ${walk.score}/100", smallPaint, 15f)
+            walk.zones.forEach { zone ->
+                val stats = zone.averageRssi?.let {
+                    "promedio $it dBm, mínimo ${zone.minRssi} dBm, máximo ${zone.maxRssi} dBm"
+                } ?: "sin mediciones conectadas"
+                val latency = zone.averageLatencyMs?.let { ", latencia media a la puerta de enlace $it ms" } ?: ""
+                line("${zone.name}: ${zone.level.label} — $stats$latency (${zone.samples.size} mediciones, ${zone.disconnectedCount} sin conexión)", smallPaint, 15f)
+            }
+            if (walk.problemZones.isNotEmpty()) {
+                line("Zonas a atender: ${walk.problemZones.joinToString(", ") { it.name }}", smallPaint, 15f)
+            }
+            walk.roamingEvents.forEach { event ->
+                line("Cambio de AP en ${event.zoneName}: ${event.fromBssid} -> ${event.toBssid}", smallPaint, 15f)
+            }
+        }
         y += 8f
         line("Redes detectadas (${networks.size})", headPaint, 22f)
         networks.take(30).forEach { net ->
@@ -85,7 +111,21 @@ object ReportPdf {
         y += 8f
         line("Dispositivos en la red (${devices.size})", headPaint, 22f)
         devices.forEach { device ->
-            line("${device.ip}  ${device.hostname}  ${device.mac}  ${device.vendor}".trim(), smallPaint, 15f)
+            val nameParts = listOfNotNull(
+                device.customAlias.takeIf { it.isNotBlank() }?.let { "Alias: $it" },
+                device.factoryName.takeIf { it.isNotBlank() }?.let { "Fábrica: $it" },
+            )
+            val details = buildList {
+                add(device.ip)
+                if (device.deviceType.isNotBlank()) add(device.deviceType)
+                if (device.mac.isNotBlank()) add("MAC ${device.mac}")
+                if (device.vendor.isNotBlank()) add(device.vendor)
+                if (device.discoverySource.isNotBlank()) add("Fuente: ${device.discoverySource}")
+                device.latencyMs?.let { add("${it} ms") }
+                if (device.services.isNotEmpty()) add("Servicios: ${device.services.joinToString(", ")}")
+            }
+            val header = if (nameParts.isNotEmpty()) "${nameParts.joinToString(" · ")} — " else ""
+            line("$header${details.joinToString(" · ")}", smallPaint, 15f)
         }
         y += 14f
         line("Generado con Auditor WiFi, proyecto open source Apache 2.0.", smallPaint)
@@ -102,6 +142,20 @@ object ReportPdf {
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         context.startActivity(Intent.createChooser(intent, "Compartir reporte"))
+    }
+
+    /** PDF de un recorrido guardado, abierto desde el historial (#16). */
+    fun createAndShareCoverage(context: Context, walk: CoverageWalk) {
+        createAndShare(
+            context = context,
+            info = ConnectionInfo(ssid = walk.ssid),
+            score = walk.score,
+            findings = CoverageLogic.findings(walk),
+            networks = emptyList(),
+            devices = emptyList(),
+            probe = null,
+            coverageWalk = walk,
+        )
     }
 
     private fun wrap(text: String, paint: Paint, maxWidth: Float): List<String> {

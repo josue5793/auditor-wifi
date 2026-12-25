@@ -2,7 +2,7 @@ name: Android
 
 on:
   push:
-    branches: [main]
+    branches: [main, "feature/**"]
     tags: ["v*"]
   pull_request:
     branches: [main]
@@ -20,10 +20,53 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+
+      # Bootstrap del issue #4: si la rama todavía no trae el wrapper,
+      # se genera con Gradle 8.9 y se commitea en la propia rama.
+      # En main y en PR no se genera nada: el wrapper debe venir en el repo.
+      - name: Generar Gradle Wrapper si falta (solo ramas feature)
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/feature/')
+        run: |
+          if [ ! -f gradlew ]; then
+            echo "Falta el Gradle Wrapper; se genera y se commitea en esta rama."
+          fi
       - uses: gradle/actions/setup-gradle@v4
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/feature/')
         with:
           gradle-version: "8.9"
-      - name: Preparar clave de firma estable
+      - name: Crear y commitear wrapper
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/feature/')
+        run: |
+          if [ ! -f gradlew ]; then
+            gradle wrapper --gradle-version 8.9 --distribution-type bin
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add gradlew gradlew.bat gradle/wrapper/gradle-wrapper.jar gradle/wrapper/gradle-wrapper.properties
+            git commit -m "CI: agregar Gradle Wrapper 8.9 (#4)"
+            git push origin "HEAD:${GITHUB_REF_NAME}"
+          fi
+
+      - name: Verificar wrapper presente
+        run: |
+          test -f gradlew
+          test -f gradle/wrapper/gradle-wrapper.jar
+          test -f gradle/wrapper/gradle-wrapper.properties
+          chmod +x gradlew
+          ./gradlew --version
+
+      - name: Pruebas unitarias y lint
+        run: ./gradlew testDebugUnitTest lintDebug --stacktrace
+
+      - name: Compilar APK debug (ramas y PR)
+        if: "!startsWith(github.ref, 'refs/tags/v')"
+        run: |
+          ./gradlew assembleDebug --stacktrace
+          mkdir -p dist
+          cp app/build/outputs/apk/debug/app-debug.apk "dist/auditor-wifi-${GITHUB_REF_NAME//\//-}-debug.apk"
+          ls -lh dist
+
+      - name: Preparar clave de firma estable (solo tags)
+        if: startsWith(github.ref, 'refs/tags/v')
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
         run: |
@@ -31,21 +74,24 @@ jobs:
             echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/auditor-wifi-release.keystore"
             echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/auditor-wifi-release.keystore" >> "$GITHUB_ENV"
           fi
-      - name: Compilar APK firmado
+
+      - name: Compilar APK firmado (solo tags)
+        if: startsWith(github.ref, 'refs/tags/v')
         env:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: gradle assembleRelease --stacktrace
-      - name: Renombrar APK
         run: |
+          ./gradlew assembleRelease --stacktrace
           mkdir -p dist
-          cp app/build/outputs/apk/release/app-release.apk "dist/auditor-wifi-${GITHUB_REF_NAME}.apk" || cp app/build/outputs/apk/release/app-release.apk dist/auditor-wifi.apk
+          cp app/build/outputs/apk/release/app-release.apk "dist/auditor-wifi-${GITHUB_REF_NAME}.apk"
           ls -lh dist
+
       - uses: actions/upload-artifact@v4
         with:
           name: auditor-wifi-apk
           path: dist/*.apk
+
       - name: Publicar release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2

@@ -7,6 +7,9 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.net.TrafficStats
+import android.net.nsd.NsdManager
+import android.net.nsd.NsdServiceInfo
 import android.net.wifi.ScanResult
 import android.net.wifi.WifiInfo
 import android.net.wifi.WifiManager
@@ -21,13 +24,16 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
+import java.net.DatagramPacket
+import java.net.DatagramSocket
 import java.net.HttpURLConnection
+import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
-import java.net.Inet4Address
 import java.net.URL
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.resume
 import kotlin.math.roundToInt
 import kotlin.system.measureTimeMillis
@@ -188,6 +194,7 @@ class NetworkEngine(context: Context) {
             internetLatencyMs = median,
             packetLossPercent = loss,
             downloadMbps = downloadSpeedMbps(),
+            uploadMbps = uploadSpeedMbps(),
             dnsLatencyMs = dnsMs,
             jitterMs = jitter,
             internetLatencyMinMs = ok.minOrNull(),
@@ -217,7 +224,7 @@ class NetworkEngine(context: Context) {
     /** Prueba corta de bajada: hasta 25 MB u 8 s, sin contar el arranque TCP (#8). */
     private fun downloadSpeedMbps(): Double? = runCatching {
         val maxBytes = 25_000_000L
-        val conn = URL("https://speed.cloudflare.com/__down?bytes=$maxBytes").openConnection() as HttpURLConnection
+        val conn = URL("https", "speed.cloudflare.com", "/__down?bytes=$maxBytes").openConnection() as HttpURLConnection
         conn.connectTimeout = 5000
         conn.readTimeout = 15000
         conn.setRequestProperty("User-Agent", "AuditorWifi/0.2")
@@ -252,11 +259,192 @@ class NetworkEngine(context: Context) {
         } else null
     }.getOrNull()
 
+    /**
+     * Prueba corta de subida mediante HTTPS POST al mismo servidor de velocidad (`/__up`):
+     * envía hasta 10 MB o 8 s usando buffer de 64 KB y descartando los primeros 500 ms
+     * de calentamiento para estimar el rendimiento sostenido en Mbps.
+     */
+    fun uploadSpeedMbps(): Double? = runCatching {
+        val maxBytes = 10L * 1024L * 1024L
+        val conn = URL("https", "speed.cloudflare.com", "/__up").openConnection() as HttpURLConnection
+        try {
+            conn.requestMethod = "POST"
+            conn.doOutput = true
+            conn.connectTimeout = 5000
+            conn.readTimeout = 15000
+            conn.setChunkedStreamingMode(64 * 1024)
+            conn.setRequestProperty("User-Agent", "AuditorWifi/0.2")
+            conn.setRequestProperty("Content-Type", "application/octet-stream")
+            val start = System.nanoTime()
+            var sent = 0L
+            var warmupBytes = 0L
+            var warmupNanos = 0L
+            val buffer = ByteArray(64 * 1024)
+            conn.outputStream.use { output ->
+                while (sent < maxBytes) {
+                    val elapsedMs = (System.nanoTime() - start) / 1_000_000
+                    if (elapsedMs > 8_000) break
+                    val chunk = minOf(buffer.size.toLong(), maxBytes - sent).toInt()
+                    output.write(buffer, 0, chunk)
+                    sent += chunk
+                    if (warmupNanos == 0L && elapsedMs >= 500) {
+                        warmupBytes = sent
+                        warmupNanos = System.nanoTime()
+                    }
+                }
+                output.flush()
+            }
+            val end = System.nanoTime()
+            runCatching { conn.responseCode }
+            val measuredBytes = if (warmupNanos > 0 && sent > warmupBytes) sent - warmupBytes else sent
+            val measuredSeconds = if (warmupNanos > 0 && sent > warmupBytes) {
+                (end - warmupNanos) / 1_000_000_000.0
+            } else {
+                (end - start) / 1_000_000_000.0
+            }
+            if (measuredBytes > 0 && measuredSeconds > 0) {
+                measuredBytes * 8.0 / measuredSeconds / 1_000_000.0
+            } else null
+        } finally {
+            runCatching { conn.disconnect() }
+        }
+    }.getOrNull()
+
+    /**
+     * Lee los contadores globales de tráfico del sistema mediante [TrafficStats].
+     * Si se proporciona [previous] con una marca de tiempo anterior, calcula las tasas
+     * instantáneas de recepción y transmisión en bytes/segundo.
+     */
+    fun readTrafficSample(previous: TrafficSample? = null): TrafficSample {
+        val unsupported = TrafficStats.UNSUPPORTED.toLong()
+        val rawRx = TrafficStats.getTotalRxBytes()
+        val rawTx = TrafficStats.getTotalTxBytes()
+        val rxTotal = if (rawRx != unsupported && rawRx >= 0L) rawRx else 0L
+        val txTotal = if (rawTx != unsupported && rawTx >= 0L) rawTx else 0L
+        val now = System.currentTimeMillis()
+        val dtMs = if (previous != null && previous.timestampMs > 0L) now - previous.timestampMs else 0L
+        val rxRate = if (previous != null && dtMs > 0L) {
+            ((rxTotal - previous.rxTotalBytes).coerceAtLeast(0L) * 1000L) / dtMs
+        } else 0L
+        val txRate = if (previous != null && dtMs > 0L) {
+            ((txTotal - previous.txTotalBytes).coerceAtLeast(0L) * 1000L) / dtMs
+        } else 0L
+        return TrafficSample(
+            rxBytesPerSec = rxRate,
+            txBytesPerSec = txRate,
+            rxTotalBytes = rxTotal,
+            txTotalBytes = txTotal,
+            timestampMs = now,
+        )
+    }
+
+    /**
+     * Descubre dispositivos y nombres anunciados mediante mDNS/DNS-SD usando [NsdManager]
+     * para servicios comunes de red local. Devuelve un mapa `ip -> nombreServicio`.
+     */
+    private fun discoverMdns(timeoutMs: Long = 2200L): Map<String, String> {
+        val nsdManager = appContext.getSystemService(Context.NSD_SERVICE) as? NsdManager
+            ?: return emptyMap()
+        val serviceTypes = listOf(
+            "_http._tcp.",
+            "_ipp._tcp.",
+            "_googlecast._tcp.",
+            "_airplay._tcp.",
+            "_raop._tcp.",
+            "_smb._tcp.",
+            "_ssh._tcp.",
+        )
+        val discovered = ConcurrentHashMap<String, String>()
+        val listeners = mutableListOf<NsdManager.DiscoveryListener>()
+        try {
+            serviceTypes.forEach { type ->
+                val listener = object : NsdManager.DiscoveryListener {
+                    override fun onStartDiscoveryFailed(serviceType: String?, errorCode: Int) = Unit
+                    override fun onStopDiscoveryFailed(serviceType: String?, errorCode: Int) = Unit
+                    override fun onDiscoveryStarted(serviceType: String?) = Unit
+                    override fun onDiscoveryStopped(serviceType: String?) = Unit
+                    override fun onServiceLost(serviceInfo: NsdServiceInfo?) = Unit
+                    override fun onServiceFound(serviceInfo: NsdServiceInfo?) {
+                        val info = serviceInfo ?: return
+                        runCatching {
+                            @Suppress("DEPRECATION")
+                            nsdManager.resolveService(info, object : NsdManager.ResolveListener {
+                                override fun onResolveFailed(si: NsdServiceInfo?, errorCode: Int) = Unit
+                                override fun onServiceResolved(resolved: NsdServiceInfo?) {
+                                    val ip = resolved?.host?.hostAddress ?: return
+                                    val name = resolved.serviceName?.trim().orEmpty()
+                                    if (name.isNotEmpty()) discovered.putIfAbsent(ip, name)
+                                }
+                            })
+                        }
+                    }
+                }
+                val started = runCatching {
+                    nsdManager.discoverServices(type, NsdManager.PROTOCOL_DNS_SD, listener)
+                    true
+                }.getOrDefault(false)
+                if (started) listeners += listener
+            }
+            if (listeners.isNotEmpty()) {
+                runCatching { Thread.sleep(timeoutMs) }
+            }
+        } finally {
+            listeners.forEach { listener ->
+                runCatching { nsdManager.stopServiceDiscovery(listener) }
+            }
+        }
+        return discovered.toMap()
+    }
+
+    /**
+     * Descubre dispositivos mediante SSDP enviando una consulta UDP multicast `M-SEARCH`
+     * a `239.255.255.250:1900`. Extrae la cabecera `SERVER:` o `ST:` por IP de origen.
+     */
+    private fun discoverSsdp(timeoutMs: Long = 1600L): Map<String, String> {
+        val discovered = mutableMapOf<String, String>()
+        val socket = runCatching { DatagramSocket() }.getOrNull() ?: return emptyMap()
+        try {
+            socket.soTimeout = 300
+            val payload = (
+                "M-SEARCH * HTTP/1.1\r\n" +
+                    "HOST: 239.255.255.250:1900\r\n" +
+                    "MAN: \"ssdp:discover\"\r\n" +
+                    "MX: 1\r\n" +
+                    "ST: ssdp:all\r\n\r\n"
+                ).toByteArray(Charsets.UTF_8)
+            val group = InetAddress.getByName("239.255.255.250")
+            val packet = DatagramPacket(payload, payload.size, group, 1900)
+            runCatching { socket.send(packet) }
+            val deadline = System.currentTimeMillis() + timeoutMs
+            val recvBuf = ByteArray(2048)
+            while (System.currentTimeMillis() < deadline) {
+                val recvPacket = DatagramPacket(recvBuf, recvBuf.size)
+                val ok = runCatching { socket.receive(recvPacket); true }.getOrDefault(false)
+                if (!ok) continue
+                val ip = recvPacket.address?.hostAddress ?: continue
+                val body = String(recvPacket.data, 0, recvPacket.length, Charsets.UTF_8)
+                val lines = body.lines()
+                val server = lines.firstOrNull { it.startsWith("SERVER:", ignoreCase = true) }
+                    ?.substringAfter(":")?.trim()?.takeIf { it.isNotEmpty() }
+                val st = lines.firstOrNull { it.startsWith("ST:", ignoreCase = true) }
+                    ?.substringAfter(":")?.trim()?.takeIf { it.isNotEmpty() }
+                val label = server ?: st
+                if (!label.isNullOrBlank()) discovered.putIfAbsent(ip, label)
+            }
+        } finally {
+            runCatching { socket.close() }
+        }
+        return discovered
+    }
+
     /** Aviso si la subred es tan grande que el barrido se limitó (#6). */
     var lastDiscoveryWarning: String? = null
         private set
 
-    suspend fun discoverDevices(info: ConnectionInfo): List<LanDevice> = withContext(Dispatchers.IO) {
+    suspend fun discoverDevices(
+        info: ConnectionInfo,
+        aliasStorage: DeviceAliasStorage? = null,
+    ): List<LanDevice> = withContext(Dispatchers.IO) {
         val ipLong = ipToLong(info.ip) ?: return@withContext emptyList()
         val prefix = info.prefixLength.coerceIn(16, 30)
         val hostBits = 32 - prefix
@@ -272,6 +460,8 @@ class NetworkEngine(context: Context) {
             if (firstHost <= network) firstHost = network + 1
         }
         val arp = readArpTable()
+        val mdnsNames = discoverMdns()
+        val ssdpNames = discoverSsdp()
         val semaphore = Semaphore(32)
         coroutineScope {
             (0 until totalHosts).map { offset ->
@@ -280,18 +470,30 @@ class NetworkEngine(context: Context) {
                         withTimeoutOrNull(10_000) {
                             val ip = longToIp(firstHost + offset)
                             val start = System.nanoTime()
-                            val reachable = runCatching {
+                            val icmpOk = runCatching {
                                 InetAddress.getByName(ip).isReachable(450)
-                            }.getOrDefault(false) ||
-                                tcpLatency(ip, listOf(80, 443, 22, 53, 8080)) != null
-                            if (!reachable && ip != info.ip && ip != info.gateway) {
+                            }.getOrDefault(false)
+                            val tcpOk = !icmpOk && tcpLatency(ip, listOf(80, 443, 22, 53, 8080)) != null
+                            val reachable = icmpOk || tcpOk
+                            val mac = arp[ip].orEmpty()
+                            val mdnsName = mdnsNames[ip].orEmpty()
+                            val ssdpName = ssdpNames[ip].orEmpty()
+                            if (!reachable && ip != info.ip && ip != info.gateway && mdnsName.isBlank() && ssdpName.isBlank()) {
                                 null
                             } else {
-                                val mac = arp[ip].orEmpty()
                                 val hostname = runCatching { InetAddress.getByName(ip).canonicalHostName }
                                     .getOrDefault("").takeIf { it != ip }.orEmpty()
                                 val vendor = vendorOf(mac)
                                 val services = if (reachable) probeServices(ip) else emptyList()
+                                val factoryName = mdnsName.ifBlank { ssdpName.ifBlank { hostname } }
+                                val discoverySource = buildList {
+                                    if (icmpOk) add("ICMP")
+                                    if (tcpOk) add("TCP")
+                                    if (mac.isNotBlank()) add("ARP")
+                                    if (hostname.isNotBlank()) add("rDNS")
+                                    if (mdnsName.isNotBlank()) add("mDNS")
+                                    if (ssdpName.isNotBlank()) add("SSDP")
+                                }.joinToString(" · ")
                                 LanDevice(
                                     ip = ip,
                                     hostname = hostname,
@@ -301,10 +503,13 @@ class NetworkEngine(context: Context) {
                                     isGateway = ip == info.gateway,
                                     isSelf = ip == info.ip,
                                     deviceType = deviceTypeOf(
-                                        hostname, vendor, services,
+                                        factoryName.ifBlank { hostname }, vendor, services,
                                         ip == info.gateway, ip == info.ip,
                                     ),
                                     services = services,
+                                    customAlias = aliasStorage?.getAlias(mac, ip) ?: "",
+                                    discoverySource = discoverySource,
+                                    factoryName = factoryName,
                                 )
                             }
                         }
@@ -328,8 +533,55 @@ class NetworkEngine(context: Context) {
     private fun longToIp(value: Long): String =
         listOf(24, 16, 8, 0).joinToString(".") { ((value ushr it) and 0xff).toString() }
 
-    suspend fun pingOnce(ip: String): Long? = withContext(Dispatchers.IO) {
-        icmpLatency(ip) ?: tcpLatency(ip, listOf(80, 443, 53, 22, 8080))
+    suspend fun pingOnce(ip: String): Long? = pingDetailed(ip).latencyMs
+
+    /**
+     * Ping a un dispositivo indicando el método (#18): primero
+     * ICMP/isReachable y, si Android o el equipo lo bloquean, respaldo
+     * TCP a puertos comunes indicando el puerto que respondió.
+     */
+    suspend fun pingDetailed(ip: String): PingResult = withContext(Dispatchers.IO) {
+        icmpLatency(ip)?.let { return@withContext PingResult(it, PingMethod.ICMP) }
+        for (port in listOf(80, 443, 53, 22, 8080, 8443, 3389, 445, 554, 9100)) {
+            val start = System.nanoTime()
+            val connected = try {
+                Socket().use { it.connect(InetSocketAddress(ip, port), 700) }
+                true
+            } catch (_: Exception) {
+                false
+            }
+            if (connected) {
+                return@withContext PingResult(
+                    (System.nanoTime() - start) / 1_000_000, PingMethod.TCP, port,
+                )
+            }
+        }
+        PingResult(null, PingMethod.NONE)
+    }
+
+    /**
+     * Latencia corta a la puerta de enlace para el recorrido (#16).
+     * Solo red local: no usa internet. Null si no responde rápido.
+     */
+    suspend fun quickGatewayLatency(gateway: String): Long? = withContext(Dispatchers.IO) {
+        tcpLatency(gateway, listOf(53, 80))
+    }
+
+    /** Medición instantánea de la conexión activa para el recorrido (#16). */
+    fun coverageSample(gatewayLatencyMs: Long? = null): CoverageSample {
+        val info = connectionInfo()
+        val connected = info.ssid != "Sin conexión" && info.rssi > -100
+        return CoverageSample(
+            timestamp = System.currentTimeMillis(),
+            connected = connected,
+            rssi = if (connected) info.rssi else null,
+            ssid = if (connected) info.ssid else "",
+            bssid = info.bssid,
+            band = if (info.frequency > 0) bandOf(info.frequency) else "",
+            channel = if (info.frequency > 0) frequencyToChannel(info.frequency) else 0,
+            linkSpeedMbps = info.linkSpeedMbps,
+            gatewayLatencyMs = gatewayLatencyMs,
+        )
     }
 
     private fun probeServices(ip: String): List<String> {
@@ -386,11 +638,68 @@ class NetworkEngine(context: Context) {
     private fun vendorOf(mac: String): String {
         val oui = mac.replace(":", "").replace("-", "").take(6).uppercase()
         return when (oui) {
+            // OUIs originales del proyecto (19 entradas)
             "5CA6E6", "5CE931", "9483C4", "306893", "503DE5", "54AF97", "A42BB0", "C46E1F", "E894F6" -> "TP-Link"
             "001A2B", "3C7A9F" -> "Equipo de red"
             "D85ED3", "D89EF3" -> "Servidor / PC"
             "DC07F8" -> "DVR / cámara"
             "F4B520", "E0D55E", "1C1B0D", "408D5C", "10FFE0" -> "PC de laboratorio"
+            // Apple
+            "0017F2", "3C0754", "A483E7", "F01898", "28CFE9" -> "Apple"
+            // Samsung
+            "001247", "5001BB", "BC20A4", "D022BE", "E458B8" -> "Samsung"
+            // Xiaomi
+            "009EC8", "286C07", "640980", "7C1DD9", "F8A45F" -> "Xiaomi"
+            // TP-Link (adicionales)
+            "14CC20", "50C7BF", "60E327", "B04E26", "D80D17" -> "TP-Link"
+            // Ubiquiti
+            "0418D6", "24A43C", "788A20", "B4FBE4", "F09FC2" -> "Ubiquiti"
+            // Cisco
+            "00000C", "001BD4", "002699", "6886A7", "F4CF52" -> "Cisco"
+            // MikroTik
+            "18FD74", "48A98A", "64D154", "B869F4", "CC2DE0" -> "MikroTik"
+            // Huawei
+            "001882", "00E0FC", "286ED4", "4846FB", "80FB06" -> "Huawei"
+            // ZTE
+            "0019C6", "146080", "34E0CF", "64136C", "D0154A" -> "ZTE"
+            // Google
+            "3C5AB4", "546009", "94EB2C", "A47733", "F4F5D8" -> "Google"
+            // Amazon
+            "00FC8B", "40B4CD", "6837E9", "74C246", "FC65DE" -> "Amazon"
+            // Intel
+            "001B21", "3413E8", "6805CA", "8C8D28", "A434D9" -> "Intel"
+            // Realtek
+            "00E04C", "1C3BF3", "525400", "74DA38", "801F02" -> "Realtek"
+            // Espressif (ESP8266 / ESP32)
+            "240AC4", "30AEA4", "5CCF7F", "84CCA8", "A4CF12" -> "Espressif"
+            // Sony
+            "0013A9", "001D0D", "30F9ED", "709E29", "AC9B0A" -> "Sony"
+            // LG
+            "001C62", "10683F", "344DF7", "64BC0C", "A823FE" -> "LG"
+            // HP
+            "001A4B", "00215A", "3C4A92", "80C16E", "D0BF9C" -> "HP"
+            // Epson
+            "000048", "0026AB", "44D244", "64EB8C", "9CAE23" -> "Epson"
+            // Brother
+            "001BA9", "008077", "30055C", "58FB84", "B42200" -> "Brother"
+            // Hikvision
+            "1868CB", "4419B6", "4CBD8F", "A41437", "C056E3" -> "Hikvision"
+            // Dahua
+            "14A78B", "38AF29", "4C11BF", "9002A9", "E0508B" -> "Dahua"
+            // Motorola
+            "000A28", "141AA3", "40786A", "9068C3", "E89120" -> "Motorola"
+            // Lenovo
+            "0021CC", "28D244", "54E1AD", "60D9A0", "98FA9B" -> "Lenovo"
+            // Dell
+            "001422", "14FEB5", "3417EB", "54BF64", "B82A72" -> "Dell"
+            // Asus
+            "049226", "10BF48", "2C56DC", "6045CB", "F46D04" -> "Asus"
+            // Netgear
+            "00146C", "204E7F", "4494FC", "A040A0", "C03F0E" -> "Netgear"
+            // D-Link
+            "0015E9", "14D64D", "28107B", "78542E", "C8BE19" -> "D-Link"
+            // Linksys
+            "0014BF", "0018F8", "20AA4B", "586D8F", "C05627" -> "Linksys"
             else -> ""
         }
     }
