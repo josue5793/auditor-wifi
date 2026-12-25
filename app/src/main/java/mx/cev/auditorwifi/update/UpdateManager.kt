@@ -63,15 +63,20 @@ class UpdateManager(private val context: Context) {
         // #35: un reintento ante timeout/red inestable; la auditoría local
         // puede saturar la red justo cuando se busca actualización.
         var lastError: IOException? = null
+        var result: UpdateInfo? = null
+        var done = false
         for (attempt in 0..1) {
             try {
-                return@withContext checkOnce()
+                result = checkOnce()
+                done = true
+                break
             } catch (e: IOException) {
                 lastError = e
                 if (attempt == 0) Thread.sleep(1200)
             }
         }
-        throw lastError ?: IOException("Sin conexión")
+        if (!done) throw lastError ?: IOException("Sin conexión")
+        result
     }
 
     private fun checkOnce(): UpdateInfo? {
@@ -93,7 +98,7 @@ class UpdateManager(private val context: Context) {
             if (asset.optString("name").endsWith(".apk", true)) { apk = asset; break }
         }
         val asset = apk ?: return null
-        UpdateInfo(
+        return UpdateInfo(
             version = tag,
             notes = json.optString("body"),
             apkUrl = asset.optString("browser_download_url"),
