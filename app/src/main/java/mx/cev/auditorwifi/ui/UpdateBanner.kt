@@ -163,12 +163,16 @@ fun UpdateBanner(
             confirmButton = { Button(onClick = { onInstall(state.file) }) { Text("Instalar") } },
             dismissButton = { TextButton(onClick = onDismiss) { Text("Después") } },
         )
+        // #35: un fallo de red al buscar actualización es menor: aviso
+        // discreto y descartable, sin banner rojo de alarma.
         is UpdateState.Error -> Card(
-            Modifier.fillMaxWidth().padding(12.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer, contentColor = MaterialTheme.colorScheme.onErrorContainer),
+            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant, contentColor = MaterialTheme.colorScheme.onSurfaceVariant),
         ) {
-            Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Actualización: ${state.message}", Modifier.weight(1f), fontSize = 13.sp)
+            Row(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Filled.SystemUpdate, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.size(8.dp))
+                Text(state.message, Modifier.weight(1f), fontSize = 13.sp)
                 TextButton(onClick = onDismiss) { Text("Cerrar") }
             }
         }

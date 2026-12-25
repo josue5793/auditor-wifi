@@ -11,8 +11,12 @@ import kotlinx.coroutines.withContext
 import mx.cev.auditorwifi.BuildConfig
 import org.json.JSONObject
 import java.io.File
+import java.io.IOException
+import java.net.ConnectException
 import java.net.HttpURLConnection
+import java.net.SocketTimeoutException
 import java.net.URL
+import java.net.UnknownHostException
 
 /**
  * Protocolo de actualización desde GitHub Releases.
@@ -56,25 +60,45 @@ class UpdateManager(private val context: Context) {
         set(value) = prefs.edit().putBoolean("auto_download", value).apply()
 
     suspend fun check(): UpdateInfo? = withContext(Dispatchers.IO) {
+        // #35: un reintento ante timeout/red inestable; la auditoría local
+        // puede saturar la red justo cuando se busca actualización.
+        var lastError: IOException? = null
+        var result: UpdateInfo? = null
+        var done = false
+        for (attempt in 0..1) {
+            try {
+                result = checkOnce()
+                done = true
+                break
+            } catch (e: IOException) {
+                lastError = e
+                if (attempt == 0) Thread.sleep(1200)
+            }
+        }
+        if (!done) throw lastError ?: IOException("Sin conexión")
+        result
+    }
+
+    private fun checkOnce(): UpdateInfo? {
         val url = URL("https://api.github.com/repos/${BuildConfig.GITHUB_OWNER}/${BuildConfig.GITHUB_REPO}/releases/latest")
         val conn = url.openConnection() as HttpURLConnection
-        conn.connectTimeout = 8000
-        conn.readTimeout = 8000
+        conn.connectTimeout = 10000
+        conn.readTimeout = 15000
         conn.setRequestProperty("Accept", "application/vnd.github+json")
         conn.setRequestProperty("User-Agent", "AuditorWifi/${BuildConfig.VERSION_NAME}")
-        if (conn.responseCode == 404) return@withContext null
+        if (conn.responseCode == 404) return null
         if (conn.responseCode !in 200..299) error("GitHub respondió ${conn.responseCode}")
         val json = JSONObject(conn.inputStream.bufferedReader().readText())
         val tag = json.optString("tag_name").removePrefix("v")
-        if (!isNewer(tag, BuildConfig.VERSION_NAME)) return@withContext null
-        val assets = json.optJSONArray("assets") ?: return@withContext null
+        if (!isNewer(tag, BuildConfig.VERSION_NAME)) return null
+        val assets = json.optJSONArray("assets") ?: return null
         var apk: JSONObject? = null
         for (i in 0 until assets.length()) {
             val asset = assets.getJSONObject(i)
             if (asset.optString("name").endsWith(".apk", true)) { apk = asset; break }
         }
-        val asset = apk ?: return@withContext null
-        UpdateInfo(
+        val asset = apk ?: return null
+        return UpdateInfo(
             version = tag,
             notes = json.optString("body"),
             apkUrl = asset.optString("browser_download_url"),
@@ -144,6 +168,18 @@ class UpdateManager(private val context: Context) {
     }
 
     companion object {
+        /** #35: nunca mostrar el error crudo («timeout») al usuario. */
+        fun friendlyError(e: Throwable, downloading: Boolean = false): String = when (e) {
+            is SocketTimeoutException, is UnknownHostException, is ConnectException, is IOException ->
+                if (downloading) {
+                    "No se pudo descargar la actualización; revisa tu conexión e inténtalo de nuevo."
+                } else {
+                    "No se pudo buscar actualización; revisa tu conexión e inténtalo de nuevo."
+                }
+            else -> e.message?.takeIf { it.isNotBlank() && it.any { c -> c == ' ' } }
+                ?: "No se pudo completar la actualización; inténtalo de nuevo."
+        }
+
         fun isNewer(candidate: String, current: String): Boolean {
             fun parts(v: String) = v.trim().removePrefix("v").removePrefix("V").substringBefore('-').split('.').map { it.toIntOrNull() ?: 0 }
             val a = parts(candidate)
