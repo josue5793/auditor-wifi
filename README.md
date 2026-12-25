@@ -7,6 +7,11 @@ No solo mide tu red: te dice qué está mal y cómo arreglarlo.
 ## Qué hace la versión 0.6.2
 
 - **Bug #35 corregido:** un timeout al buscar actualización ya no muestra banner rojo con el error crudo; es un aviso discreto en español, con reintento y sin competir por red con la auditoría. El estado de auditoría en curso ya no se encima sobre otras pestañas: detalle en Inicio e indicador compacto en el resto.
+## En preparación (rama feature, sin release)
+
+- **Herramientas y traceroute (#41–#46):** tarjeta «Herramientas» en Inicio, pantalla con Traceroute disponible y DNS/Wake-on-LAN «próximamente»; traceroute sin root con `ping` del sistema y TTL creciente, saltos en vivo, cancelable, resumen en español y limitaciones declaradas.
+- **Clasificación de dispositivos (#45):** tipo probable con confianza y señales visibles (teléfono, PC Windows, Mac, DVR/cámara, TV, impresora…), icono por tipo, corrección manual por MAC/IP y clasificación en el PDF.
+- Rama `feature/issues-41-46-herramientas-traceroute-clasificacion`, PR #58 abierto sin merge, CI verde (pruebas, lint y APK debug). Pendiente validación en campo en casa y CEV antes de cerrar y publicar 0.7.0. Detalle, limitaciones y checklist en [docs/HERRAMIENTAS-TRACEROUTE-CLASIFICACION.md](docs/HERRAMIENTAS-TRACEROUTE-CLASIFICACION.md).
 
 ## Qué hace la versión 0.6.1
 

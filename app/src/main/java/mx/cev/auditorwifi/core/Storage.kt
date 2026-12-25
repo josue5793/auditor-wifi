@@ -124,6 +124,33 @@ class DeviceAliasStorage(context: Context) {
         editor.apply()
     }
 
+    /** Tipo corregido a mano (#45), por MAC con respaldo por IP. */
+    fun getManualType(mac: String, ip: String): String {
+        if (isValidMac(mac)) {
+            prefs.getString("type:mac:${normalizeMac(mac)}", null)?.takeIf { it.isNotBlank() }?.let { return it }
+        }
+        val cleanIp = ip.trim()
+        if (cleanIp.isNotEmpty()) {
+            prefs.getString("type:ip:$cleanIp", null)?.takeIf { it.isNotBlank() }?.let { return it }
+        }
+        return ""
+    }
+
+    /** Guarda el tipo manual o lo limpia si [kindName] está vacío (vuelve a automático). */
+    fun setManualType(mac: String, ip: String, kindName: String) {
+        val editor = prefs.edit()
+        val macKey = if (isValidMac(mac)) "type:mac:${normalizeMac(mac)}" else null
+        val ipKey = ip.trim().takeIf { it.isNotEmpty() }?.let { "type:ip:$it" }
+        if (kindName.isBlank()) {
+            macKey?.let { editor.remove(it) }
+            ipKey?.let { editor.remove(it) }
+        } else {
+            val key = macKey ?: ipKey
+            if (key != null) editor.putString(key, kindName)
+        }
+        editor.apply()
+    }
+
     /**
      * Devuelve todos los alias persistidos con sus claves internas.
      */
