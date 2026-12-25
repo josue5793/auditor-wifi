@@ -30,7 +30,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Devices
+import androidx.compose.material.icons.filled.FactCheck
+import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.WifiFind
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.PictureAsPdf
@@ -127,10 +132,10 @@ internal val Red = Color(0xFFDC2626)
 
 enum class Tab(val label: String, val icon: ImageVector) {
     INICIO("Inicio", Icons.Filled.Home),
-    ESCANEO("Escaneo", Icons.Filled.Wifi),
-    CONEXION("Conexión", Icons.Filled.SignalCellularAlt),
+    ESCANEO("Escaneo", Icons.Filled.WifiFind),
+    CONEXION("Conexión", Icons.Filled.Speed),
     DISPOSITIVOS("Equipos", Icons.Filled.Devices),
-    SEGURIDAD("Seguridad", Icons.Filled.Security),
+    SEGURIDAD("Seguridad", Icons.Filled.Shield),
     RECORRIDO("Recorrido", Icons.Filled.Route),
     HISTORIAL("Historial", Icons.Filled.History),
     AJUSTES("Ajustes", Icons.Filled.Settings),
@@ -216,7 +221,15 @@ fun AuditorApp(viewModel: AuditorViewModel, themeId: String, onThemeChange: (Str
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Auditor WiFi", fontWeight = FontWeight.Bold) },
+                title = {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        IconBadge(Icons.Filled.FactCheck, size = 36.dp)
+                        Column {
+                            Text("Auditor WiFi", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                            Text("Diagnóstico de redes para técnicos", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.background,
                     titleContentColor = MaterialTheme.colorScheme.onBackground,
@@ -236,6 +249,7 @@ fun AuditorApp(viewModel: AuditorViewModel, themeId: String, onThemeChange: (Str
                         onClick = { vm.selectTab(item) },
                         icon = { Icon(item.icon, contentDescription = item.label) },
                         label = { Text(item.label, fontSize = 12.sp) },
+                        alwaysShowLabel = true,
                     )
                 }
             }
@@ -260,7 +274,11 @@ fun AuditorApp(viewModel: AuditorViewModel, themeId: String, onThemeChange: (Str
                         Modifier.weight(1f),
                         color = MaterialTheme.colorScheme.primary,
                     )
-                    TextButton(onClick = { vm.cancelAudit() }) { Text("Cancelar") }
+                    TextButton(onClick = { vm.cancelAudit() }) {
+                        Icon(Icons.Filled.Close, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.size(4.dp))
+                        Text("Cancelar")
+                    }
                 }
             }
             when (vm.tab) {

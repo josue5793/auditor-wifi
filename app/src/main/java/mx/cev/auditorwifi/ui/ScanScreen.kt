@@ -122,12 +122,12 @@ import java.util.Locale
 @Composable
 fun ScanScreen(networks: List<WifiNetwork>, info: ConnectionInfo) {
     LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        item { Text("Redes cercanas (${networks.size})", fontSize = 20.sp, fontWeight = FontWeight.Bold) }
+        item { ScreenHeader(Tab.ESCANEO.icon, "Redes cercanas (${networks.size})", "Vecinos, canales e interferencia") }
         item { ChannelChart(networks, "2.4 GHz") }
         item { ChannelChart(networks, "5 GHz") }
         if (networks.isEmpty()) item { Text("Pulsa Auditar para escanear. Android limita los escaneos seguidos; si no aparecen redes, espera unos segundos.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
         items(networks) { net ->
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(12.dp)) {
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(InnerRadius)) {
                 Column(Modifier.padding(14.dp)) {
                     Row {
                         Text(net.ssid, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
@@ -151,7 +151,7 @@ fun ScanScreen(networks: List<WifiNetwork>, info: ConnectionInfo) {
 fun ChannelChart(networks: List<WifiNetwork>, band: String) {
     val scores = channelScores(networks, band)
     val best = scores.minByOrNull { it.value }
-    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(12.dp)) {
+    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(InnerRadius)) {
         Column(Modifier.padding(14.dp)) {
             Text("Saturación $band", fontWeight = FontWeight.Bold)
             if (best != null) Text("Canal recomendado: ${best.key}", color = Green, fontWeight = FontWeight.Bold)
@@ -173,7 +173,7 @@ fun ChannelChart(networks: List<WifiNetwork>, band: String) {
                 }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                visible.keys.sorted().forEach { Text("$it", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                visible.keys.sorted().forEach { Text("$it", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             }
         }
     }

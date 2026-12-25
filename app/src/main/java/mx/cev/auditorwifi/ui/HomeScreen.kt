@@ -30,7 +30,21 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.Devices
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Error
+import androidx.compose.material.icons.filled.FactCheck
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.MyLocation
+import androidx.compose.material.icons.filled.NetworkPing
+import androidx.compose.material.icons.filled.PhoneAndroid
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Print
+import androidx.compose.material.icons.filled.Tv
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.PictureAsPdf
@@ -140,11 +154,16 @@ fun HomeScreen(
     var pinging by remember { mutableStateOf<LanDevice?>(null) }
     LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(16.dp)) {
-                Column(Modifier.padding(18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(Icons.Filled.Router, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(40.dp))
-                    Text(info.ssid, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                    Text("Señal ${info.rssi} dBm · Enlace ${info.linkSpeedMbps} Mbps", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(CardRadius)) {
+                Column(Modifier.padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    IconBadge(Icons.Filled.Router, size = 56.dp)
+                    Spacer(Modifier.height(10.dp))
+                    Text(info.ssid, fontSize = 23.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                    Spacer(Modifier.height(6.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        StatusPill("Señal ${info.rssi} dBm")
+                        StatusPill("Enlace ${info.linkSpeedMbps} Mbps")
+                    }
                     Spacer(Modifier.height(12.dp))
                     if (score != null) {
                         val color = when { score >= 80 -> Green; score >= 55 -> Yellow; else -> Red }
@@ -157,13 +176,17 @@ fun HomeScreen(
                         Text(status, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Spacer(Modifier.height(14.dp))
-                    Button(onClick = onAudit, enabled = !loading, modifier = Modifier.fillMaxWidth()) {
-                        if (loading) CircularProgressIndicator(Modifier.size(18.dp), color = Color.White)
-                        else Text("Auditar esta red")
+                    Button(onClick = onAudit, enabled = !loading, modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 52.dp), shape = RoundedCornerShape(InnerRadius)) {
+                        if (loading) CircularProgressIndicator(Modifier.size(18.dp), color = MaterialTheme.colorScheme.onPrimary)
+                        else {
+                            Icon(Icons.Filled.PlayArrow, contentDescription = null)
+                            Spacer(Modifier.size(8.dp))
+                            Text("Auditar esta red", fontWeight = FontWeight.Bold)
+                        }
                     }
                     if (score != null) {
                         Spacer(Modifier.height(8.dp))
-                        OutlinedButton(onClick = onPdf, modifier = Modifier.fillMaxWidth()) {
+                        OutlinedButton(onClick = onPdf, modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp), shape = RoundedCornerShape(InnerRadius)) {
                             Icon(Icons.Filled.PictureAsPdf, contentDescription = null)
                             Spacer(Modifier.size(8.dp))
                             Text("Compartir reporte PDF")
@@ -174,7 +197,7 @@ fun HomeScreen(
         }
 
         item {
-            Text("Funciones", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            SectionTitle(Icons.Filled.FactCheck, "Funciones")
             Spacer(Modifier.height(8.dp))
             FeatureCard(Tab.INICIO, "Auditoría completa", "Puntaje, hallazgos y reporte de esta red", score?.let { "Último puntaje: $it/100" } ?: status, large = true) { onAudit() }
             Spacer(Modifier.height(10.dp))
@@ -222,16 +245,20 @@ fun HomeScreen(
 fun FeatureCard(tab: Tab, title: String, description: String, status: String, large: Boolean = false, onClick: () -> Unit) {
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface, contentColor = MaterialTheme.colorScheme.onSurface),
-        shape = RoundedCornerShape(16.dp),
-        modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = if (large) 96.dp else 128.dp)
+        shape = RoundedCornerShape(CardRadius),
+        modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = if (large) 104.dp else 140.dp)
             .semantics { contentDescription = "$title. $description. $status" }
             .clickable { onClick() },
     ) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Icon(tab.icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(if (large) 34.dp else 30.dp))
-            Text(title, fontWeight = FontWeight.Bold, fontSize = if (large) 19.sp else 16.sp)
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                IconBadge(if (tab == Tab.INICIO) Icons.Filled.FactCheck else tab.icon, size = if (large) 52.dp else 46.dp)
+                Spacer(Modifier.weight(1f))
+                Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Text(title, fontWeight = FontWeight.Bold, fontSize = if (large) 19.sp else 16.sp, color = MaterialTheme.colorScheme.onSurface)
             Text(description, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
-            if (status.isNotBlank()) Text(status, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+            if (status.isNotBlank()) StatusPill(status)
         }
     }
 }
@@ -248,11 +275,11 @@ fun DeviceLocatorSection(
     var editingDevice by remember { mutableStateOf<LanDevice?>(null) }
     val identified = devices.count { it.identified }
     val unknown = devices.size - identified
-    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(16.dp)) {
+    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(CardRadius)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Filled.Devices, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                Spacer(Modifier.size(8.dp))
+                IconBadge(Icons.Filled.Devices, size = 44.dp)
+                Spacer(Modifier.size(10.dp))
                 Column(Modifier.weight(1f)) {
                     Text("Localizar dispositivos wifi", fontWeight = FontWeight.Bold, fontSize = 18.sp)
                     Text(
@@ -288,17 +315,12 @@ fun DeviceLocatorSection(
 fun DeviceRow(device: LanDevice, onLocate: () -> Unit, onPing: () -> Unit, onEditAlias: (() -> Unit)? = null) {
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.background.copy(alpha = 0.55f)),
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(InnerRadius),
         modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp).clickable { onLocate() },
     ) {
         Column(Modifier.padding(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    Modifier.size(12.dp).background(
-                        if (device.identified) Green else Yellow,
-                        RoundedCornerShape(6.dp),
-                    )
-                )
+                IconBadge(deviceTypeIcon(device), size = 42.dp)
                 Spacer(Modifier.size(10.dp))
                 Column(Modifier.weight(1f)) {
                     Text(device.displayName, fontWeight = FontWeight.Bold)
@@ -307,7 +329,7 @@ fun DeviceRow(device: LanDevice, onLocate: () -> Unit, onPing: () -> Unit, onEdi
                         Text("Fábrica / host: $factoryLabel", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
                     }
                     if (device.discoverySource.isNotBlank()) {
-                        Text("Fuente: ${device.discoverySource}", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
+                        Text("Fuente: ${device.discoverySource}", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
                     }
                     Text(
                         "${device.ip} · ${device.deviceType}" +
@@ -319,10 +341,20 @@ fun DeviceRow(device: LanDevice, onLocate: () -> Unit, onPing: () -> Unit, onEdi
                     }
                 }
                 Column(horizontalAlignment = Alignment.End) {
-                    TextButton(onClick = onLocate) { Text("Localizar", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold, fontSize = 13.sp) }
-                    TextButton(onClick = onPing) { Text("Ping", color = Green, fontWeight = FontWeight.Bold, fontSize = 13.sp) }
+                    TextButton(onClick = onLocate, modifier = Modifier.defaultMinSize(minHeight = 48.dp)) {
+                        Icon(Icons.Filled.MyLocation, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.size(4.dp))
+                        Text("Localizar", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    }
+                    TextButton(onClick = onPing, modifier = Modifier.defaultMinSize(minHeight = 48.dp)) {
+                        Icon(Icons.Filled.NetworkPing, contentDescription = null, tint = Green, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.size(4.dp))
+                        Text("Ping", color = Green, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    }
                     if (onEditAlias != null) {
                         TextButton(onClick = onEditAlias, modifier = Modifier.defaultMinSize(minHeight = 48.dp)) {
+                            Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.size(4.dp))
                             Text(if (device.customAlias.isNotBlank()) "Editar alias" else "Alias")
                         }
                     }
@@ -446,10 +478,16 @@ fun FindingCard(finding: Finding) {
         Severity.BAD -> Red
         Severity.INFO -> MaterialTheme.colorScheme.primary
     }
-    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(12.dp)) {
+    val severityIcon = when (finding.severity) {
+        Severity.OK -> Icons.Filled.CheckCircle
+        Severity.WARN -> Icons.Filled.Warning
+        Severity.BAD -> Icons.Filled.Error
+        Severity.INFO -> Icons.Filled.Info
+    }
+    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(InnerRadius)) {
         Row(Modifier.padding(14.dp)) {
-            Box(Modifier.size(12.dp).background(color, RoundedCornerShape(6.dp)))
-            Spacer(Modifier.size(10.dp))
+            IconBadge(severityIcon, size = 40.dp, container = color.copy(alpha = 0.14f), tint = color)
+            Spacer(Modifier.size(12.dp))
             Column {
                 Text(finding.title, fontWeight = FontWeight.Bold)
                 Text(finding.detail, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -458,5 +496,18 @@ fun FindingCard(finding: Finding) {
                 }
             }
         }
+    }
+}
+
+/** Icono según el tipo de equipo detectado (#32). */
+fun deviceTypeIcon(device: LanDevice): ImageVector {
+    val type = device.deviceType.lowercase()
+    return when {
+        device.isGateway || "router" in type || "punto de acceso" in type -> Icons.Filled.Router
+        "teléfono" in type || "telefono" in type || "móvil" in type || "android" in type || "iphone" in type -> Icons.Filled.PhoneAndroid
+        "tv" in type || "televisor" in type || "chromecast" in type -> Icons.Filled.Tv
+        "impresora" in type -> Icons.Filled.Print
+        "computadora" in type || "pc" in type || "laptop" in type -> Icons.Filled.Computer
+        else -> Icons.Filled.Devices
     }
 }

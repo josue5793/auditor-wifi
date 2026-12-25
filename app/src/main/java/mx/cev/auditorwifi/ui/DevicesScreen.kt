@@ -31,6 +31,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Devices
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.NetworkPing
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.PictureAsPdf
@@ -124,21 +126,21 @@ fun DevicesScreen(devices: List<LanDevice>, engine: NetworkEngine, onSaveAlias: 
     var editingDevice by remember { mutableStateOf<LanDevice?>(null) }
     var pinging by remember { mutableStateOf<LanDevice?>(null) }
     LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        item { Text("Dispositivos en la red (${devices.size})", fontSize = 20.sp, fontWeight = FontWeight.Bold) }
+        item { ScreenHeader(Tab.DISPOSITIVOS.icon, "Dispositivos en la red (${devices.size})", "Equipos descubiertos, alias y ping") }
         if (devices.isEmpty()) item { Text("Pulsa Auditar para buscar equipos. Android puede ocultar algunas MAC; aun así verás IP y nombre cuando responda.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
         items(devices) { device ->
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(12.dp)) {
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(InnerRadius)) {
                 Column(Modifier.padding(14.dp)) {
                     Row {
                         Text(device.customAlias.ifBlank { device.displayName }, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                         when {
-                            device.isGateway -> Text("PUERTA DE ENLACE", color = MaterialTheme.colorScheme.primary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                            device.isSelf -> Text("ESTE TELÉFONO", color = Green, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            device.isGateway -> Text("PUERTA DE ENLACE", color = MaterialTheme.colorScheme.primary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            device.isSelf -> Text("ESTE TELÉFONO", color = Green, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         }
                     }
                     Text(device.ip, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
                     if (device.factoryName.isNotBlank()) Text("Fábrica: ${device.factoryName}", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
-                    if (device.discoverySource.isNotBlank()) Text("Fuente: ${device.discoverySource}", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
+                    if (device.discoverySource.isNotBlank()) Text("Fuente: ${device.discoverySource}", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
                     if (device.hostname.isNotBlank()) Text(device.hostname, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     if (device.mac.isNotBlank()) Text(device.mac, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
                     Text(device.deviceType, color = MaterialTheme.colorScheme.primary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
@@ -146,9 +148,15 @@ fun DevicesScreen(devices: List<LanDevice>, engine: NetworkEngine, onSaveAlias: 
                     if (device.services.isNotEmpty()) Text(device.services.joinToString(" · "), color = MaterialTheme.colorScheme.primary, fontSize = 12.sp)
                     device.latencyMs?.let { Text("Respuesta al barrido: $it ms", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp) }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = { pinging = device }, modifier = Modifier.weight(1f)) { Text("Ping") }
+                        Button(onClick = { pinging = device }, modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp), shape = RoundedCornerShape(InnerRadius)) {
+                                Icon(Icons.Filled.NetworkPing, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.size(6.dp))
+                                Text("Ping")
+                            }
                         if (onSaveAlias != null) {
                             OutlinedButton(onClick = { editingDevice = device }, modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp)) {
+                                Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.size(6.dp))
                                 Text(if (device.customAlias.isNotBlank()) "Editar alias" else "Alias")
                             }
                         }

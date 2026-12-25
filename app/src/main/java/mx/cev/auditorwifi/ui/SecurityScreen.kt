@@ -129,7 +129,7 @@ fun SecurityScreen(findings: List<Finding>, networks: List<WifiNetwork>, info: C
         }.ifEmpty { Diagnosis.securityFindings(networks, info) }
     }
     LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        item { Text("Auditoría de seguridad", fontSize = 20.sp, fontWeight = FontWeight.Bold) }
+        item { ScreenHeader(Tab.SEGURIDAD.icon, "Auditoría de seguridad", "Cifrado, WPS y riesgos de la red") }
         if (security.isEmpty()) item { Text("Pulsa Auditar para revisar cifrado, WPS y redes abiertas.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
         items(security) { FindingCard(it) }
     }

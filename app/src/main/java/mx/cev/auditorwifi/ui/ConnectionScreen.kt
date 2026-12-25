@@ -122,9 +122,9 @@ import java.util.Locale
 @Composable
 fun ConnectionScreen(info: ConnectionInfo, probe: ProbeResult?, trafficSample: TrafficSample? = null) {
     LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        item { Text("Conexión actual", fontSize = 20.sp, fontWeight = FontWeight.Bold) }
+        item { ScreenHeader(Tab.CONEXION.icon, "Conexión actual", "Señal, velocidad y tráfico en vivo") }
         item {
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(12.dp)) {
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(InnerRadius)) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     DataRow("Red", info.ssid)
                     DataRow("BSSID", info.bssid)
@@ -141,7 +141,7 @@ fun ConnectionScreen(info: ConnectionInfo, probe: ProbeResult?, trafficSample: T
             }
         }
         item {
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(12.dp)) {
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(InnerRadius)) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("Mediciones", fontWeight = FontWeight.Bold)
                     DataRow("Latencia puerta de enlace", probe?.gatewayLatencyMs?.let { "$it ms" } ?: "Sin medir")
@@ -155,7 +155,7 @@ fun ConnectionScreen(info: ConnectionInfo, probe: ProbeResult?, trafficSample: T
             }
         }
         item {
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(12.dp)) {
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(InnerRadius)) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("Tráfico total del teléfono en vivo", fontWeight = FontWeight.Bold)
                     val formatRate: (Double) -> String = { mbps ->
