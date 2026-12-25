@@ -158,6 +158,7 @@ fun ChannelChart(networks: List<WifiNetwork>, band: String) {
             Spacer(Modifier.height(8.dp))
             val visible = if (band == "2.4 GHz") scores else scores.entries.sortedByDescending { it.value }.take(8).associate { it.key to it.value }
             val max = (visible.values.maxOrNull() ?: 1).coerceAtLeast(1)
+            val barColor = MaterialTheme.colorScheme.primary
             Canvas(Modifier.fillMaxWidth().height(90.dp)) {
                 val entries = visible.entries.sortedBy { it.key }
                 if (entries.isEmpty()) return@Canvas
@@ -165,7 +166,7 @@ fun ChannelChart(networks: List<WifiNetwork>, band: String) {
                 entries.forEachIndexed { index, entry ->
                     val h = (entry.value.toFloat() / max) * (size.height - 18f)
                     drawRect(
-                        color = if (entry.key == best?.key) Green else MaterialTheme.colorScheme.primary,
+                        color = if (entry.key == best?.key) Green else barColor,
                         topLeft = Offset(index * barWidth + 3f, size.height - 18f - h),
                         size = androidx.compose.ui.geometry.Size(barWidth - 6f, h.coerceAtLeast(2f)),
                     )
