@@ -11,6 +11,8 @@ import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 object ReportPdf {
     /**
@@ -18,7 +20,7 @@ object ReportPdf {
      * (bajada, subida, jitter y resolución DNS) y el inventario detallado de dispositivos
      * con alias, nombre de fábrica, fuente de descubrimiento, latencia y servicios.
      */
-    fun createAndShare(
+    suspend fun createAndShare(
         context: Context,
         info: ConnectionInfo,
         score: Int,
@@ -29,6 +31,23 @@ object ReportPdf {
         coverageWalk: CoverageWalk? = null,
         warnings: List<String> = emptyList(),
     ) {
+        val file = withContext(Dispatchers.IO) {
+            createReportFile(context, info, score, findings, networks, devices, probe, coverageWalk, warnings)
+        }
+        withContext(Dispatchers.Main) { shareReport(context, file, info.ssid) }
+    }
+
+    private fun createReportFile(
+        context: Context,
+        info: ConnectionInfo,
+        score: Int,
+        findings: List<Finding>,
+        networks: List<WifiNetwork>,
+        devices: List<LanDevice>,
+        probe: ProbeResult?,
+        coverageWalk: CoverageWalk?,
+        warnings: List<String>,
+    ): File {
         val dir = File(context.filesDir, "reports").apply { mkdirs() }
         val file = File(dir, "auditoria-wifi-${System.currentTimeMillis()}.pdf")
         val document = PdfDocument()
@@ -111,6 +130,9 @@ object ReportPdf {
         networks.take(30).forEach { net ->
             line("${net.ssid} — ${net.band}, canal ${net.channel}, ${net.rssi} dBm, ${net.security}", smallPaint, 15f)
         }
+        if (networks.size > 30) {
+            line("Lista recortada: se muestran 30 de ${networks.size} redes detectadas.", smallPaint, 15f)
+        }
         y += 8f
         line("Dispositivos en la red (${devices.size})", headPaint, 22f)
         devices.forEach { device ->
@@ -141,19 +163,22 @@ object ReportPdf {
         document.finishPage(page)
         FileOutputStream(file).use { document.writeTo(it) }
         document.close()
+        return file
+    }
 
+    private fun shareReport(context: Context, file: File, ssid: String) {
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "application/pdf"
             putExtra(Intent.EXTRA_STREAM, uri)
-            putExtra(Intent.EXTRA_SUBJECT, "Reporte de auditoría wifi — ${info.ssid}")
+            putExtra(Intent.EXTRA_SUBJECT, "Reporte de auditoría wifi — $ssid")
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         context.startActivity(Intent.createChooser(intent, "Compartir reporte"))
     }
 
     /** PDF de un recorrido guardado, abierto desde el historial (#16). */
-    fun createAndShareCoverage(context: Context, walk: CoverageWalk) {
+    suspend fun createAndShareCoverage(context: Context, walk: CoverageWalk) {
         createAndShare(
             context = context,
             info = ConnectionInfo(ssid = walk.ssid),
@@ -166,19 +191,31 @@ object ReportPdf {
         )
     }
 
-    private fun wrap(text: String, paint: Paint, maxWidth: Float): List<String> {
-        if (paint.measureText(text) <= maxWidth) return listOf(text)
-        val words = text.split(" ")
+    private fun wrap(text: String, paint: Paint, maxWidth: Float): List<String> =
+        wrapText(text, maxWidth) { paint.measureText(it) }
+
+    /** Parte también palabras más anchas que la línea (#10). */
+    internal fun wrapText(text: String, maxWidth: Float, measure: (String) -> Float): List<String> {
+        if (measure(text) <= maxWidth) return listOf(text)
         val lines = mutableListOf<String>()
         var current = ""
-        words.forEach { word ->
+        fun flush() { if (current.isNotEmpty()) { lines += current; current = "" } }
+        for (rawWord in text.split(" ")) {
+            var word = rawWord
+            while (word.isNotEmpty() && measure(word) > maxWidth) {
+                flush()
+                var cut = word.length
+                while (cut > 1 && measure(word.substring(0, cut)) > maxWidth) cut--
+                lines += word.substring(0, cut)
+                word = word.substring(cut)
+            }
+            if (word.isEmpty()) continue
             val candidate = if (current.isEmpty()) word else "$current $word"
-            if (paint.measureText(candidate) > maxWidth && current.isNotEmpty()) {
-                lines += current
-                current = word
+            if (measure(candidate) > maxWidth && current.isNotEmpty()) {
+                flush(); current = word
             } else current = candidate
         }
-        if (current.isNotEmpty()) lines += current
-        return lines
+        flush()
+        return lines.ifEmpty { listOf("") }
     }
 }

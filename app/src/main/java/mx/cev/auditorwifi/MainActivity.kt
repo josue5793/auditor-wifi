@@ -206,6 +206,8 @@ fun AuditorApp(viewModel: AuditorViewModel, themeId: String, onThemeChange: (Str
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val vm = viewModel
+    var pendingPdfWalk by remember { mutableStateOf<CoverageWalk?>(null) }
+    var showPdfWarning by remember { mutableStateOf(false) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -231,6 +233,32 @@ fun AuditorApp(viewModel: AuditorViewModel, themeId: String, onThemeChange: (Str
     // Regreso dentro de Herramientas sin salir de la app (#41).
     BackHandler(enabled = vm.tab == Tab.TRACEROUTE || vm.tab == Tab.DNS || vm.tab == Tab.WAKE_ON_LAN) { vm.selectTab(Tab.HERRAMIENTAS) }
     BackHandler(enabled = vm.tab == Tab.HERRAMIENTAS) { vm.selectTab(Tab.INICIO) }
+
+    if (showPdfWarning) {
+        AlertDialog(
+            onDismissRequest = { showPdfWarning = false },
+            title = { Text("Antes de compartir el PDF") },
+            text = { Text("Este reporte contiene datos de la red del cliente: SSID, BSSID, direcciones IP y MAC, fabricantes y hallazgos. Compártelo solo con quien deba verlo.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    showPdfWarning = false
+                    val walk = pendingPdfWalk
+                    scope.launch {
+                        if (walk != null) ReportPdf.createAndShareCoverage(context, walk)
+                        else ReportPdf.createAndShare(
+                            context, vm.info, vm.score ?: 0, vm.findings, vm.networks,
+                            vm.devices, vm.probe,
+                            vm.latestWalk?.takeIf { it.ssid == vm.info.ssid },
+                            vm.auditWarnings,
+                        )
+                    }
+                }) { Text("Generar y compartir") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showPdfWarning = false }) { Text("Cancelar") }
+            },
+        )
+    }
 
     Scaffold(
         topBar = {
@@ -313,16 +341,7 @@ fun AuditorApp(viewModel: AuditorViewModel, themeId: String, onThemeChange: (Str
                     historyCount = vm.history.size,
                     updateAvailable = vm.updateState is UpdateState.Available,
                     onSaveAlias = vm::saveAlias,
-                    onPdf = {
-                        scope.launch {
-                            ReportPdf.createAndShare(
-                                context, vm.info, vm.score ?: 0, vm.findings, vm.networks,
-                                vm.devices, vm.probe,
-                                vm.latestWalk?.takeIf { it.ssid == vm.info.ssid },
-                                vm.auditWarnings,
-                            )
-                        }
-                    },
+                    onPdf = { pendingPdfWalk = null; showPdfWarning = true },
                 )
                 Tab.ESCANEO -> ScanScreen(vm.networks, vm.info)
                 Tab.CONEXION -> ConnectionScreen(vm.info, vm.probe, vm.trafficSample)
@@ -348,9 +367,7 @@ fun AuditorApp(viewModel: AuditorViewModel, themeId: String, onThemeChange: (Str
                     walks = vm.walks,
                     onClear = { vm.clearHistory() },
                     onClearWalks = { vm.clearWalks() },
-                    onShareWalk = { walk ->
-                        scope.launch { ReportPdf.createAndShareCoverage(context, walk) }
-                    },
+                    onShareWalk = { walk -> pendingPdfWalk = walk; showPdfWarning = true },
                 )
                 Tab.HERRAMIENTAS -> ToolsScreen(lastTool = vm.lastTool, onOpenTraceroute = { vm.openTraceroute() }, onOpenDns = { vm.openDns() }, onOpenWakeOnLan = { vm.openWakeOnLan() })
                 Tab.TRACEROUTE -> TracerouteScreen(
