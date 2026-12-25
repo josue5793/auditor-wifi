@@ -12,8 +12,8 @@ android {
         applicationId = "mx.cev.auditorwifi"
         minSdk = 26
         targetSdk = 35
-        versionCode = 13
-        versionName = "0.6.1"
+        versionCode = 14
+        versionName = "0.6.2"
         buildConfigField("String", "GITHUB_OWNER", "\"josue5793\"")
         buildConfigField("String", "GITHUB_REPO", "\"auditor-wifi\"")
     }
