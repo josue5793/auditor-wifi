@@ -46,11 +46,11 @@ import mx.cev.auditorwifi.core.TracerouteHop
 
 /**
  * Sección Herramientas (#41): contenedor común de traceroute, prueba DNS y
- * Wake-on-LAN, con el sistema visual del #32. DNS y WoL llegan en sus
- * issues (#47-#55); aquí se muestran como «próximamente».
+ * Wake-on-LAN, con el sistema visual del #32. WoL llega en sus
+ * issues (#51-#55); aquí se muestra como «próximamente».
  */
 @Composable
-fun ToolsScreen(onOpenTraceroute: () -> Unit) {
+fun ToolsScreen(onOpenTraceroute: () -> Unit, onOpenDns: () -> Unit) {
     LazyColumn(
         Modifier.fillMaxSize().padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -78,9 +78,9 @@ fun ToolsScreen(onOpenTraceroute: () -> Unit) {
                 icon = Icons.Filled.Dns,
                 title = "Prueba DNS",
                 description = "Compara qué resolvedor responde más rápido en esta red",
-                status = "Próximamente",
-                enabled = false,
-                onClick = {},
+                status = "Disponible",
+                enabled = true,
+                onClick = onOpenDns,
             )
         }
         item {

@@ -33,6 +33,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Devices
+import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.FactCheck
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Speed
@@ -145,6 +146,7 @@ enum class Tab(val label: String, val icon: ImageVector) {
     AJUSTES("Ajustes", Icons.Filled.Settings),
     HERRAMIENTAS("Herramientas", Icons.Filled.Handyman),
     TRACEROUTE("Traceroute", Icons.Filled.AltRoute),
+    DNS("Prueba DNS", Icons.Filled.Dns),
 }
 
 class MainActivity : ComponentActivity() {
@@ -225,7 +227,7 @@ fun AuditorApp(viewModel: AuditorViewModel, themeId: String, onThemeChange: (Str
     }
 
     // Regreso dentro de Herramientas sin salir de la app (#41).
-    BackHandler(enabled = vm.tab == Tab.TRACEROUTE) { vm.selectTab(Tab.HERRAMIENTAS) }
+    BackHandler(enabled = vm.tab == Tab.TRACEROUTE || vm.tab == Tab.DNS) { vm.selectTab(Tab.HERRAMIENTAS) }
     BackHandler(enabled = vm.tab == Tab.HERRAMIENTAS) { vm.selectTab(Tab.INICIO) }
 
     Scaffold(
@@ -348,7 +350,7 @@ fun AuditorApp(viewModel: AuditorViewModel, themeId: String, onThemeChange: (Str
                         scope.launch { ReportPdf.createAndShareCoverage(context, walk) }
                     },
                 )
-                Tab.HERRAMIENTAS -> ToolsScreen(onOpenTraceroute = { vm.openTraceroute() })
+                Tab.HERRAMIENTAS -> ToolsScreen(onOpenTraceroute = { vm.openTraceroute() }, onOpenDns = { vm.openDns() })
                 Tab.TRACEROUTE -> TracerouteScreen(
                     destination = vm.tracerouteDestination,
                     onDestinationChange = { vm.updateTracerouteDestination(it) },
@@ -358,6 +360,15 @@ fun AuditorApp(viewModel: AuditorViewModel, themeId: String, onThemeChange: (Str
                     summary = vm.tracerouteSummary,
                     onStart = { vm.startTraceroute() },
                     onCancel = { vm.cancelTraceroute() },
+                )
+                Tab.DNS -> DnsScreen(
+                    running = vm.dnsRunning,
+                    progressDone = vm.dnsProgressDone,
+                    progressTotal = vm.dnsProgressTotal,
+                    report = vm.dnsReport,
+                    partialResults = vm.dnsPartialResults,
+                    onStart = { vm.startDnsBenchmark() },
+                    onCancel = { vm.cancelDnsBenchmark() },
                 )
                 Tab.AJUSTES -> SettingsScreen(
                     autoCheck = vm.autoCheck,

@@ -29,6 +29,10 @@ import mx.cev.auditorwifi.core.CoverageWalk
 import mx.cev.auditorwifi.core.CoverageZone
 import mx.cev.auditorwifi.core.DeviceAliasStorage
 import mx.cev.auditorwifi.core.Diagnosis
+import mx.cev.auditorwifi.core.DnsBenchmarkEngine
+import mx.cev.auditorwifi.core.DnsLogic
+import mx.cev.auditorwifi.core.DnsReport
+import mx.cev.auditorwifi.core.DnsResult
 import mx.cev.auditorwifi.core.Finding
 import mx.cev.auditorwifi.core.LanDevice
 import mx.cev.auditorwifi.core.MeasurementNotes
@@ -123,6 +127,20 @@ class AuditorViewModel(application: Application) : AndroidViewModel(application)
     var tracerouteSummary by mutableStateOf("")
         private set
     private var tracerouteJob: Job? = null
+
+    // Prueba DNS (#48-#50)
+    private val dnsEngine = DnsBenchmarkEngine()
+    var dnsRunning by mutableStateOf(false)
+        private set
+    var dnsProgressDone by mutableStateOf(0)
+        private set
+    var dnsProgressTotal by mutableStateOf(0)
+        private set
+    var dnsPartialResults by mutableStateOf<List<DnsResult>>(emptyList())
+        private set
+    var dnsReport by mutableStateOf<DnsReport?>(null)
+        private set
+    private var dnsJob: Job? = null
 
     private var auditJob: Job? = null
     private var walkJob: Job? = null
@@ -544,4 +562,44 @@ class AuditorViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun cancelTraceroute() = tracerouteJob?.cancel()
+
+    fun openDns() {
+        markToolUsed("Prueba DNS")
+        selectTab(Tab.DNS)
+    }
+
+    fun startDnsBenchmark() {
+        if (dnsRunning) return
+        markToolUsed("Prueba DNS")
+        dnsRunning = true
+        dnsReport = null
+        dnsPartialResults = emptyList()
+        dnsProgressDone = 0
+        dnsProgressTotal = 0
+        dnsJob = viewModelScope.launch {
+            try {
+                val env = engine.dnsEnvironment()
+                val resolvers = DnsLogic.resolvers(env.networkDns)
+                val results = dnsEngine.run(resolvers) { done, total, partial ->
+                    dnsProgressDone = done
+                    dnsProgressTotal = total
+                    dnsPartialResults = partial
+                }
+                dnsReport = DnsLogic.report(results, env.privateDnsActive, env.privateDnsServer)
+            } catch (e: CancellationException) {
+                // Se conservan los resultados parciales ya medidos.
+                throw e
+            } catch (e: Exception) {
+                dnsReport = DnsReport(
+                    results = dnsPartialResults,
+                    recommendation = "No se pudo completar la prueba DNS: ${e.message ?: "error desconocido"}.",
+                    warnings = emptyList(),
+                )
+            } finally {
+                dnsRunning = false
+            }
+        }
+    }
+
+    fun cancelDnsBenchmark() = dnsJob?.cancel()
 }

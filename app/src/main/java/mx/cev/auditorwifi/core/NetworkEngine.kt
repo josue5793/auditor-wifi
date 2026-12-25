@@ -250,6 +250,30 @@ class NetworkEngine(context: Context) {
         )
     }
 
+    /** Entorno DNS de la red wifi para la prueba comparativa (#48). */
+    data class DnsEnvironment(
+        val networkDns: List<String>,
+        val privateDnsActive: Boolean,
+        val privateDnsServer: String?,
+    )
+
+    fun dnsEnvironment(): DnsEnvironment {
+        val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        val network = cm?.let { manager ->
+            @Suppress("DEPRECATION")
+            manager.allNetworks.firstOrNull { candidate ->
+                manager.getNetworkCapabilities(candidate)
+                    ?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+            } ?: manager.activeNetwork
+        }
+        val link = network?.let { cm?.getLinkProperties(it) }
+        val dns = link?.dnsServers?.mapNotNull { it.hostAddress }
+            ?.filter { it.contains('.') } ?: emptyList()
+        val privateActive = if (Build.VERSION.SDK_INT >= 28) link?.isPrivateDnsActive == true else false
+        val privateServer = if (Build.VERSION.SDK_INT >= 28) link?.privateDnsServerName else null
+        return DnsEnvironment(dns, privateActive, privateServer)
+    }
+
     private fun prefixToNetmask(prefix: Int): String {
         if (prefix !in 0..32) return "-"
         val mask = if (prefix == 0) 0 else (-1 shl (32 - prefix))
