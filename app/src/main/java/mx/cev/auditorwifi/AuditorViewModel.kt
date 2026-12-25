@@ -1,0 +1,481 @@
+package mx.cev.auditorwifi
+
+import android.Manifest
+import android.app.Application
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import mx.cev.auditorwifi.core.AppStateLogic
+import mx.cev.auditorwifi.core.AuditDraftState
+import mx.cev.auditorwifi.core.AuditDraftStorage
+import mx.cev.auditorwifi.core.AuditSnapshot
+import mx.cev.auditorwifi.core.AuditStorage
+import mx.cev.auditorwifi.core.ConnectionInfo
+import mx.cev.auditorwifi.core.CoverageDraft
+import mx.cev.auditorwifi.core.CoverageLogic
+import mx.cev.auditorwifi.core.CoverageSample
+import mx.cev.auditorwifi.core.CoverageStorage
+import mx.cev.auditorwifi.core.CoverageWalk
+import mx.cev.auditorwifi.core.CoverageZone
+import mx.cev.auditorwifi.core.DeviceAliasStorage
+import mx.cev.auditorwifi.core.Diagnosis
+import mx.cev.auditorwifi.core.Finding
+import mx.cev.auditorwifi.core.LanDevice
+import mx.cev.auditorwifi.core.MeasurementNotes
+import mx.cev.auditorwifi.core.NetworkEngine
+import mx.cev.auditorwifi.core.ProbeResult
+import mx.cev.auditorwifi.core.RoamingEvent
+import mx.cev.auditorwifi.core.Severity
+import mx.cev.auditorwifi.core.TrafficSample
+import mx.cev.auditorwifi.core.WifiNetwork
+import mx.cev.auditorwifi.update.UpdateManager
+import mx.cev.auditorwifi.update.UpdateState
+import java.io.File
+
+/**
+ * Estado y orquestación de la app fuera de la composición (#9).
+ *
+ * Sobrevive a rotación por ser ViewModel y a muerte del proceso porque
+ * auditoría y recorrido se guardan como borradores locales restaurables.
+ */
+class AuditorViewModel(application: Application) : AndroidViewModel(application) {
+    private val context get() = getApplication<Application>()
+    val engine = NetworkEngine(context)
+    private val storage = AuditStorage(context)
+    private val coverageStorage = CoverageStorage(context)
+    private val draftStorage = AuditDraftStorage(context)
+    val updater = UpdateManager(context)
+    private val aliasStorage = DeviceAliasStorage(context)
+
+    var trafficSample by mutableStateOf<TrafficSample?>(null)
+        private set
+    var tab by mutableStateOf(Tab.INICIO)
+        private set
+    var loading by mutableStateOf(false)
+        private set
+    var auditWarnings by mutableStateOf<List<String>>(emptyList())
+        private set
+    var status by mutableStateOf("Listo para auditar")
+        private set
+    var info by mutableStateOf(ConnectionInfo())
+        private set
+    var networks by mutableStateOf<List<WifiNetwork>>(emptyList())
+        private set
+    var devices by mutableStateOf<List<LanDevice>>(emptyList())
+        private set
+    var probe by mutableStateOf<ProbeResult?>(null)
+        private set
+    var score by mutableStateOf<Int?>(null)
+        private set
+    var findings by mutableStateOf<List<Finding>>(emptyList())
+        private set
+    var history by mutableStateOf(storage.load())
+        private set
+    var walks by mutableStateOf(coverageStorage.load())
+        private set
+    var latestWalk by mutableStateOf<CoverageWalk?>(walks.firstOrNull())
+        private set
+    var walkRunning by mutableStateOf(false)
+        private set
+    var walkSsid by mutableStateOf("")
+        private set
+    var walkZoneName by mutableStateOf("Zona 1")
+        private set
+    var walkZones by mutableStateOf<List<CoverageZone>>(emptyList())
+        private set
+    var walkSamples by mutableStateOf<List<CoverageSample>>(emptyList())
+        private set
+    var walkRoaming by mutableStateOf<List<RoamingEvent>>(emptyList())
+        private set
+    var lastWalkSample by mutableStateOf<CoverageSample?>(null)
+        private set
+    var pendingWalk by mutableStateOf(false)
+    var updateState by mutableStateOf<UpdateState>(UpdateState.Idle)
+        private set
+    var autoCheck by mutableStateOf(updater.autoCheck)
+        private set
+    var autoDownload by mutableStateOf(updater.autoDownload)
+        private set
+
+    private var auditJob: Job? = null
+    private var walkJob: Job? = null
+    private var walkStartedAt: Long = 0L
+
+    init {
+        restoreDrafts()
+        info = engine.connectionInfo()
+        if (updater.autoCheck) viewModelScope.launch { checkUpdates() }
+        viewModelScope.launch {
+            while (true) {
+                trafficSample = engine.readTrafficSample(trafficSample)
+                delay(1500L)
+            }
+        }
+        if (walkRunning) startWalkLoop()
+    }
+
+    private fun restoreDrafts() {
+        draftStorage.load()?.let { draft ->
+            tab = Tab.valueOf(
+                AppStateLogic.restoredTabName(
+                    draft.tabName, Tab.entries.map { it.name }, Tab.INICIO.name,
+                )
+            )
+            status = draft.restoredStatus()
+            info = draft.info
+            networks = draft.networks
+            devices = draft.devices
+            probe = draft.probe
+            score = draft.score
+            findings = draft.findings
+            auditWarnings = draft.warnings
+        }
+        val walkDraft = coverageStorage.loadDraft()
+        if (AppStateLogic.shouldRestoreWalk(walkDraft) && walkDraft != null) {
+            walkSsid = walkDraft.ssid
+            walkZoneName = walkDraft.zoneName
+            walkZones = walkDraft.zones
+            walkSamples = walkDraft.currentSamples
+            walkRoaming = walkDraft.roamingEvents
+            lastWalkSample = walkDraft.lastSample
+            walkStartedAt = walkDraft.startedAt
+            walkRunning = true
+            tab = Tab.RECORRIDO
+            status = "Recorrido restaurado tras cerrarse la app: sigue caminando o termínalo cuando quieras."
+        }
+    }
+
+    private fun persistAuditDraft() {
+        draftStorage.save(
+            AuditDraftState(
+                tabName = tab.name,
+                status = status,
+                loading = loading,
+                info = info,
+                networks = networks,
+                devices = devices,
+                probe = probe,
+                score = score,
+                findings = findings,
+                warnings = auditWarnings,
+                updatedAt = System.currentTimeMillis(),
+            )
+        )
+    }
+
+    private fun persistWalkDraft() {
+        if (!walkRunning) return
+        coverageStorage.saveDraft(
+            CoverageDraft(
+                ssid = walkSsid,
+                zoneName = walkZoneName,
+                zones = walkZones,
+                currentSamples = walkSamples,
+                roamingEvents = walkRoaming,
+                running = true,
+                startedAt = walkStartedAt,
+            )
+        )
+    }
+
+    fun selectTab(newTab: Tab) {
+        tab = newTab
+        persistAuditDraft()
+    }
+
+    fun updateWalkZoneName(name: String) {
+        walkZoneName = name
+        persistWalkDraft()
+    }
+
+    fun hasPermissions(): Boolean {
+        val location = ContextCompat.checkSelfPermission(
+            context, Manifest.permission.ACCESS_FINE_LOCATION,
+        ) == PackageManager.PERMISSION_GRANTED
+        if (Build.VERSION.SDK_INT < 33) return location
+        val nearby = ContextCompat.checkSelfPermission(
+            context, Manifest.permission.NEARBY_WIFI_DEVICES,
+        ) == PackageManager.PERMISSION_GRANTED
+        return location || nearby
+    }
+
+    fun onPermissionsResult() {
+        if (hasPermissions()) {
+            if (pendingWalk) {
+                pendingWalk = false
+                startWalk()
+            } else startAudit()
+        } else {
+            pendingWalk = false
+            status = "Sin permiso no puedo escanear redes wifi ni identificar el SSID. " +
+                "Concede el permiso de ubicación/dispositivos cercanos para auditar."
+            persistAuditDraft()
+        }
+    }
+
+    fun startAudit() {
+        if (loading) return
+        auditJob = viewModelScope.launch { runAudit() }
+    }
+
+    fun cancelAudit() = auditJob?.cancel()
+
+    private suspend fun runAudit(save: Boolean = true) {
+        if (!engine.wifiEnabled) {
+            status = "El wifi está apagado. Enciéndelo y vuelve a intentar."
+            persistAuditDraft()
+            return
+        }
+        loading = true
+        val warnings = mutableListOf<String>()
+        auditWarnings = emptyList()
+        try {
+            status = "Escaneando redes cercanas…"
+            persistAuditDraft()
+            info = engine.connectionInfo()
+            val scanOutcome = engine.scan()
+            networks = scanOutcome.networks
+            if (scanOutcome.stale) {
+                warnings += "Android limitó el escaneo: las redes mostradas pueden ser de hace " +
+                    "unos minutos. Espera unos segundos y reintenta para datos frescos."
+            }
+            status = "Midiendo latencia y velocidad…"
+            persistAuditDraft()
+            probe = engine.probe(info.gateway)
+            status = "Escaneando tu red local para localizar dispositivos. " +
+                "Hazlo solo en redes propias o con permiso…"
+            persistAuditDraft()
+            devices = engine.discoverDevices(info, aliasStorage)
+            engine.lastDiscoveryWarning?.let { warnings += it }
+            val (s, f) = Diagnosis.evaluate(info, networks, probe, devices)
+            score = s
+            findings = f
+            auditWarnings = warnings.toList()
+            status = MeasurementNotes.statusWithWarnings("Auditoría completa", warnings)
+            if (save) {
+                val now = System.currentTimeMillis()
+                storage.save(
+                    AuditSnapshot(
+                        id = now,
+                        timestamp = now,
+                        ssid = info.ssid,
+                        score = s,
+                        summary = (f.firstOrNull {
+                            it.severity == Severity.BAD || it.severity == Severity.WARN
+                        }?.title ?: "Sin problemas graves") +
+                            if (scanOutcome.stale) " (escaneo cacheado)" else "",
+                        findings = f,
+                        networksCount = networks.size,
+                        devicesCount = devices.size,
+                    )
+                )
+                history = storage.load()
+            }
+        } catch (e: CancellationException) {
+            auditWarnings = warnings.toList()
+            status = MeasurementNotes.statusWithWarnings("Auditoría cancelada", warnings)
+            throw e
+        } catch (e: Exception) {
+            auditWarnings = warnings.toList()
+            status = MeasurementNotes.statusWithWarnings("Error durante la auditoría: ${e.message}", warnings)
+        } finally {
+            loading = false
+            persistAuditDraft()
+        }
+    }
+
+    fun startWalk() {
+        if (!engine.wifiEnabled) {
+            status = "El wifi está apagado. Enciéndelo y vuelve a intentar el recorrido."
+            persistAuditDraft()
+            return
+        }
+        info = engine.connectionInfo()
+        walkSsid = if (info.ssid == "Sin conexión") "" else info.ssid
+        walkZones = emptyList()
+        walkSamples = emptyList()
+        walkRoaming = emptyList()
+        lastWalkSample = null
+        walkZoneName = "Zona 1"
+        walkStartedAt = System.currentTimeMillis()
+        walkRunning = true
+        tab = Tab.RECORRIDO
+        status = "Recorrido en curso: camina a la primera zona, espera unos segundos y guárdala con su nombre."
+        persistWalkDraft()
+        persistAuditDraft()
+        startWalkLoop()
+    }
+
+    private fun startWalkLoop() {
+        if (walkJob?.isActive == true) return
+        walkJob = viewModelScope.launch {
+            var tick = 0
+            while (walkRunning) {
+                val currentInfo = engine.connectionInfo()
+                info = currentInfo
+                val latency = if (tick % 5 == 0) {
+                    withTimeoutOrNull(900) { engine.quickGatewayLatency(currentInfo.gateway) }
+                } else null
+                val sample = engine.coverageSample(latency)
+                CoverageLogic.roamingBetween(lastWalkSample, sample, walkZoneName)?.let { event ->
+                    walkRoaming = walkRoaming + event
+                    status = "Cambio de AP detectado en ${event.zoneName}: ${event.fromBssid} -> ${event.toBssid}"
+                }
+                if (sample.connected && walkSsid.isBlank()) walkSsid = sample.ssid
+                walkSamples = walkSamples + sample
+                lastWalkSample = sample
+                persistWalkDraft()
+                tick++
+                delay(2000)
+            }
+        }
+    }
+
+    fun saveCurrentZone(): Boolean {
+        if (walkSamples.isEmpty()) {
+            status = "Espera a que se tomen mediciones en esta zona antes de guardarla."
+            return false
+        }
+        val zone = CoverageZone(
+            name = walkZoneName.trim().ifBlank { "Zona ${walkZones.size + 1}" },
+            samples = walkSamples,
+        )
+        walkZones = walkZones + zone
+        walkSamples = emptyList()
+        walkZoneName = "Zona ${walkZones.size + 1}"
+        status = "Zona ${zone.name} guardada (${zone.level.label}). Camina a la siguiente zona."
+        persistWalkDraft()
+        return true
+    }
+
+    fun finishWalk() {
+        val draft = CoverageDraft(
+            ssid = walkSsid, zoneName = walkZoneName, zones = walkZones,
+            currentSamples = walkSamples, roamingEvents = walkRoaming,
+            running = walkRunning, startedAt = walkStartedAt,
+        )
+        val now = System.currentTimeMillis()
+        val walk = draft.toWalk(id = now, timestamp = now, fallbackSsid = info.ssid)
+        if (walk == null) {
+            status = "Marca al menos una zona antes de terminar el recorrido."
+            return
+        }
+        coverageStorage.save(walk)
+        coverageStorage.clearDraft()
+        walks = coverageStorage.load()
+        latestWalk = walk
+        walkZones = walk.zones
+        walkSamples = emptyList()
+        walkRunning = false
+        walkJob?.cancel()
+        status = if (walk.zones.size < 3) {
+            "Recorrido guardado con ${walk.zones.size} zona(s). " +
+                "Para localizar puntos muertos conviene marcar al menos 3."
+        } else {
+            "Recorrido guardado: ${walk.zones.size} zonas, ${walk.problemZones.size} a atender. " +
+                "Está en Historial y puede ir en el PDF."
+        }
+        persistAuditDraft()
+    }
+
+    fun cancelWalk() {
+        walkRunning = false
+        walkJob?.cancel()
+        coverageStorage.clearDraft()
+        walkZones = emptyList()
+        walkSamples = emptyList()
+        walkRoaming = emptyList()
+        lastWalkSample = null
+        walkZoneName = "Zona 1"
+        status = "Recorrido cancelado sin guardar."
+        persistAuditDraft()
+    }
+
+    fun saveAlias(device: LanDevice, alias: String) {
+        val clean = alias.trim()
+        aliasStorage.setAlias(device.mac, device.ip, clean)
+        devices = devices.map {
+            if (it.ip == device.ip && it.mac == device.mac) it.copy(customAlias = clean) else it
+        }
+        persistAuditDraft()
+    }
+
+    fun clearHistory() {
+        storage.clear()
+        history = emptyList()
+    }
+
+    fun clearWalks() {
+        coverageStorage.clear()
+        walks = emptyList()
+        latestWalk = null
+    }
+
+    suspend fun checkUpdates(manual: Boolean = false) {
+        updateState = UpdateState.Checking
+        try {
+            val found = updater.check()
+            if (found == null) {
+                updateState = UpdateState.UpToDate
+                if (manual) status = "Ya tienes la última versión (${BuildConfig.VERSION_NAME})."
+            } else if (updater.autoDownload) {
+                updateState = UpdateState.Downloading(found, 0)
+                val file = updater.download(found) { pct ->
+                    updateState = UpdateState.Downloading(found, pct)
+                }
+                updateState = UpdateState.ReadyToInstall(found, file)
+            } else {
+                updateState = UpdateState.Available(found)
+            }
+        } catch (e: Exception) {
+            updateState = UpdateState.Error(e.message ?: "No se pudo revisar actualizaciones.")
+        }
+        persistAuditDraft()
+    }
+
+    fun checkUpdatesNow() {
+        viewModelScope.launch { checkUpdates(manual = true) }
+    }
+
+    fun downloadUpdate(update: mx.cev.auditorwifi.update.UpdateInfo) {
+        viewModelScope.launch {
+            updateState = UpdateState.Downloading(update, 0)
+            runCatching {
+                val file = updater.download(update) { pct ->
+                    updateState = UpdateState.Downloading(update, pct)
+                }
+                updateState = UpdateState.ReadyToInstall(update, file)
+            }.onFailure {
+                updateState = UpdateState.Error(it.message ?: "Error de descarga")
+            }
+        }
+    }
+
+    fun installUpdate(file: File) {
+        if (updater.canInstall()) updater.install(file) else updater.requestInstallPermission()
+    }
+
+    fun dismissUpdate() {
+        updateState = UpdateState.Idle
+    }
+
+    fun updateAutoCheck(value: Boolean) {
+        autoCheck = value
+        updater.autoCheck = value
+    }
+
+    fun updateAutoDownload(value: Boolean) {
+        autoDownload = value
+        updater.autoDownload = value
+    }
+}

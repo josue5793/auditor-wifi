@@ -28,6 +28,50 @@ class CoverageStorage(context: Context) {
 
     fun clear() = prefs.edit().remove("items").apply()
 
+    /**
+     * Borrador incremental del recorrido en curso (#9): se guarda en cada
+     * muestra/zona para restaurarlo si Android mata el proceso.
+     */
+    fun saveDraft(draft: CoverageDraft) {
+        val walk = CoverageWalk(
+            id = draft.startedAt,
+            timestamp = draft.startedAt,
+            ssid = draft.ssid,
+            zones = draft.zones,
+            roamingEvents = draft.roamingEvents,
+        )
+        val json = walkToJson(walk).apply {
+            put("draft", true)
+            put("running", draft.running)
+            put("zoneName", draft.zoneName)
+            put("startedAt", draft.startedAt)
+            put("currentSamples", JSONArray().apply {
+                draft.currentSamples.forEach { put(sampleToJson(it)) }
+            })
+        }
+        prefs.edit().putString("draft", json.toString()).apply()
+    }
+
+    fun loadDraft(): CoverageDraft? {
+        val raw = prefs.getString("draft", null) ?: return null
+        return runCatching {
+            val o = JSONObject(raw)
+            val walk = walkFromJson(o)
+            val current = o.optJSONArray("currentSamples") ?: JSONArray()
+            CoverageDraft(
+                ssid = walk.ssid,
+                zoneName = o.optString("zoneName", "Zona 1"),
+                zones = walk.zones,
+                currentSamples = (0 until current.length()).map { sampleFromJson(current.getJSONObject(it)) },
+                roamingEvents = walk.roamingEvents,
+                running = o.optBoolean("running"),
+                startedAt = o.optLong("startedAt", walk.timestamp),
+            )
+        }.getOrNull()
+    }
+
+    fun clearDraft() = prefs.edit().remove("draft").apply()
+
     private fun walkToJson(walk: CoverageWalk): JSONObject = JSONObject().apply {
         put("id", walk.id)
         put("timestamp", walk.timestamp)
