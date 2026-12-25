@@ -193,7 +193,7 @@ class AuditorViewModel(application: Application) : AndroidViewModel(application)
         persistAuditDraft()
     }
 
-    fun setWalkZoneName(name: String) {
+    fun updateWalkZoneName(name: String) {
         walkZoneName = name
         persistWalkDraft()
     }
@@ -469,12 +469,12 @@ class AuditorViewModel(application: Application) : AndroidViewModel(application)
         updateState = UpdateState.Idle
     }
 
-    fun setAutoCheck(value: Boolean) {
+    fun updateAutoCheck(value: Boolean) {
         autoCheck = value
         updater.autoCheck = value
     }
 
-    fun setAutoDownload(value: Boolean) {
+    fun updateAutoDownload(value: Boolean) {
         autoDownload = value
         updater.autoDownload = value
     }
