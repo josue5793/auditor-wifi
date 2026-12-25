@@ -36,6 +36,7 @@ import androidx.compose.material.icons.filled.NetworkPing
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Route
 import androidx.compose.material.icons.filled.Router
@@ -122,7 +123,7 @@ import java.util.Locale
 
 
 @Composable
-fun DevicesScreen(devices: List<LanDevice>, engine: NetworkEngine, onSaveAlias: ((LanDevice, String) -> Unit)? = null) {
+fun DevicesScreen(devices: List<LanDevice>, engine: NetworkEngine, onSaveAlias: ((LanDevice, String) -> Unit)? = null, onAddWakeOnLan: ((LanDevice) -> Unit)? = null) {
     var editingDevice by remember { mutableStateOf<LanDevice?>(null) }
     var pinging by remember { mutableStateOf<LanDevice?>(null) }
     LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -153,6 +154,13 @@ fun DevicesScreen(devices: List<LanDevice>, engine: NetworkEngine, onSaveAlias: 
                                 Spacer(Modifier.size(6.dp))
                                 Text("Ping")
                             }
+                        if (onAddWakeOnLan != null && !device.isSelf && !device.isGateway) {
+                            OutlinedButton(onClick = { onAddWakeOnLan(device) }, modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp)) {
+                                Icon(Icons.Filled.PowerSettingsNew, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.size(6.dp))
+                                Text("Wake-on-LAN")
+                            }
+                        }
                         if (onSaveAlias != null) {
                             OutlinedButton(onClick = { editingDevice = device }, modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp)) {
                                 Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(18.dp))

@@ -46,11 +46,10 @@ import mx.cev.auditorwifi.core.TracerouteHop
 
 /**
  * Sección Herramientas (#41): contenedor común de traceroute, prueba DNS y
- * Wake-on-LAN, con el sistema visual del #32. WoL llega en sus
- * issues (#51-#55); aquí se muestra como «próximamente».
+ * Wake-on-LAN, con el sistema visual del #32.
  */
 @Composable
-fun ToolsScreen(onOpenTraceroute: () -> Unit, onOpenDns: () -> Unit) {
+fun ToolsScreen(onOpenTraceroute: () -> Unit, onOpenDns: () -> Unit, onOpenWakeOnLan: () -> Unit) {
     LazyColumn(
         Modifier.fillMaxSize().padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -88,9 +87,9 @@ fun ToolsScreen(onOpenTraceroute: () -> Unit, onOpenDns: () -> Unit) {
                 icon = Icons.Filled.PowerSettingsNew,
                 title = "Wake-on-LAN",
                 description = "Enciende una PC cableada de la misma red desde el teléfono",
-                status = "Próximamente",
-                enabled = false,
-                onClick = {},
+                status = "Disponible",
+                enabled = true,
+                onClick = onOpenWakeOnLan,
             )
         }
         item {

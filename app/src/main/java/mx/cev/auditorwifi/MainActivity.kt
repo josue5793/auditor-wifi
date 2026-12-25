@@ -32,6 +32,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.FactCheck
@@ -147,6 +148,7 @@ enum class Tab(val label: String, val icon: ImageVector) {
     HERRAMIENTAS("Herramientas", Icons.Filled.Handyman),
     TRACEROUTE("Traceroute", Icons.Filled.AltRoute),
     DNS("Prueba DNS", Icons.Filled.Dns),
+    WAKE_ON_LAN("Wake-on-LAN", Icons.Filled.PowerSettingsNew),
 }
 
 class MainActivity : ComponentActivity() {
@@ -227,7 +229,7 @@ fun AuditorApp(viewModel: AuditorViewModel, themeId: String, onThemeChange: (Str
     }
 
     // Regreso dentro de Herramientas sin salir de la app (#41).
-    BackHandler(enabled = vm.tab == Tab.TRACEROUTE || vm.tab == Tab.DNS) { vm.selectTab(Tab.HERRAMIENTAS) }
+    BackHandler(enabled = vm.tab == Tab.TRACEROUTE || vm.tab == Tab.DNS || vm.tab == Tab.WAKE_ON_LAN) { vm.selectTab(Tab.HERRAMIENTAS) }
     BackHandler(enabled = vm.tab == Tab.HERRAMIENTAS) { vm.selectTab(Tab.INICIO) }
 
     Scaffold(
@@ -324,7 +326,7 @@ fun AuditorApp(viewModel: AuditorViewModel, themeId: String, onThemeChange: (Str
                 )
                 Tab.ESCANEO -> ScanScreen(vm.networks, vm.info)
                 Tab.CONEXION -> ConnectionScreen(vm.info, vm.probe, vm.trafficSample)
-                Tab.DISPOSITIVOS -> DevicesScreen(vm.devices, vm.engine, onSaveAlias = vm::saveAlias)
+                Tab.DISPOSITIVOS -> DevicesScreen(vm.devices, vm.engine, onSaveAlias = vm::saveAlias, onAddWakeOnLan = { vm.addWolFromDiscovered(it) })
                 Tab.SEGURIDAD -> SecurityScreen(vm.findings, vm.networks, vm.info)
                 Tab.RECORRIDO -> CoverageScreen(
                     running = vm.walkRunning,
@@ -350,7 +352,7 @@ fun AuditorApp(viewModel: AuditorViewModel, themeId: String, onThemeChange: (Str
                         scope.launch { ReportPdf.createAndShareCoverage(context, walk) }
                     },
                 )
-                Tab.HERRAMIENTAS -> ToolsScreen(onOpenTraceroute = { vm.openTraceroute() }, onOpenDns = { vm.openDns() })
+                Tab.HERRAMIENTAS -> ToolsScreen(onOpenTraceroute = { vm.openTraceroute() }, onOpenDns = { vm.openDns() }, onOpenWakeOnLan = { vm.openWakeOnLan() })
                 Tab.TRACEROUTE -> TracerouteScreen(
                     destination = vm.tracerouteDestination,
                     onDestinationChange = { vm.updateTracerouteDestination(it) },
@@ -369,6 +371,18 @@ fun AuditorApp(viewModel: AuditorViewModel, themeId: String, onThemeChange: (Str
                     partialResults = vm.dnsPartialResults,
                     onStart = { vm.startDnsBenchmark() },
                     onCancel = { vm.cancelDnsBenchmark() },
+                )
+                Tab.WAKE_ON_LAN -> WakeOnLanScreen(
+                    devices = vm.wolDevices,
+                    requirementsSeen = vm.wolRequirementsSeen,
+                    watchState = vm.wolWatchState,
+                    watchMessage = vm.wolWatchMessage,
+                    watchingMac = vm.wolWatchingMac,
+                    onSaveDevice = { vm.saveWolDevice(it) },
+                    onDeleteDevice = { vm.deleteWolDevice(it) },
+                    onWake = { vm.wakeWolDevice(it) },
+                    onCancelWatch = { vm.cancelWolWatch() },
+                    onRequirementsSeen = { vm.markWolRequirementsSeen() },
                 )
                 Tab.AJUSTES -> SettingsScreen(
                     autoCheck = vm.autoCheck,
