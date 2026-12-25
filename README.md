@@ -4,6 +4,10 @@ Auditoría profesional de redes wifi para técnicos e instaladores, en español 
 
 No solo mide tu red: te dice qué está mal y cómo arreglarlo.
 
+## Qué hace la versión 0.6.2
+
+- **Bug #35 corregido:** un timeout al buscar actualización ya no muestra banner rojo con el error crudo; es un aviso discreto en español, con reintento y sin competir por red con la auditoría. El estado de auditoría en curso ya no se encima sobre otras pestañas: detalle en Inicio e indicador compacto en el resto.
+
 ## Qué hace la versión 0.6.1
 
 - **Interfaz renovada (#32):** iconos por función en insignias tonales, Inicio con héroe de la red y tarjetas organizadas con estado en pastilla, encabezados con icono en todas las pantallas y navegación con etiquetas siempre visibles; fresca, organizada y elegante, con contraste correcto en temas claro y oscuro.
