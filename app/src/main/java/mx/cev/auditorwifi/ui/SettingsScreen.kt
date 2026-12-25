@@ -31,6 +31,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Devices
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.PictureAsPdf
@@ -131,11 +133,11 @@ fun SettingsScreen(
     onThemeChange: (String) -> Unit,
 ) {
     LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item { Text("Ajustes", fontSize = 20.sp, fontWeight = FontWeight.Bold) }
+        item { ScreenHeader(Tab.AJUSTES.icon, "Ajustes", "Tema, actualizador y privacidad") }
         item {
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(12.dp)) {
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(InnerRadius)) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("Color de las pantallas", fontWeight = FontWeight.Bold)
+                    SectionTitle(Icons.Filled.Palette, "Color de las pantallas")
                     Text("Elige el tema visual de la app. Se guarda automáticamente.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp)
                     AppThemes.options.chunked(2).forEach { row ->
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -143,7 +145,7 @@ fun SettingsScreen(
                                 val selected = option.id == themeId
                                 Card(
                                     colors = CardDefaults.cardColors(containerColor = option.background),
-                                    shape = RoundedCornerShape(12.dp),
+                                    shape = RoundedCornerShape(InnerRadius),
                                     modifier = Modifier.weight(1f).clickable { onThemeChange(option.id) },
                                 ) {
                                     Column(Modifier.padding(12.dp)) {
@@ -169,9 +171,9 @@ fun SettingsScreen(
             }
         }
         item {
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(12.dp)) {
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(InnerRadius)) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("Actualizaciones desde GitHub", fontWeight = FontWeight.Bold)
+                    SectionTitle(Icons.Filled.SystemUpdate, "Actualizaciones desde GitHub")
                     Text(
                         "Versión instalada: ${BuildConfig.VERSION_NAME}. La app consulta las releases de github.com/${BuildConfig.GITHUB_OWNER}/${BuildConfig.GITHUB_REPO}, descarga el APK nuevo y te pide confirmar la instalación, como exige Android.",
                         color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp,
@@ -187,6 +189,8 @@ fun SettingsScreen(
                     Button(onClick = onCheckNow, enabled = updateState !is UpdateState.Checking, modifier = Modifier.fillMaxWidth()) {
                         Icon(Icons.Filled.SystemUpdate, contentDescription = null)
                         Spacer(Modifier.size(8.dp))
+                        Icon(Icons.Filled.SystemUpdate, contentDescription = null)
+                        Spacer(Modifier.size(8.dp))
                         Text(if (updateState is UpdateState.Checking) "Buscando…" else "Buscar actualización ahora")
                     }
                     if (updateState is UpdateState.UpToDate) Text("Ya tienes la última versión.", color = Green)
@@ -194,9 +198,9 @@ fun SettingsScreen(
             }
         }
         item {
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(12.dp)) {
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(InnerRadius)) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Privacidad", fontWeight = FontWeight.Bold)
+                    SectionTitle(Icons.Filled.Lock, "Privacidad")
                     Text(
                         "El escaneo wifi y el historial se quedan en tu teléfono. Solo se usa internet para medir velocidad, latencia y buscar actualizaciones en GitHub.",
                         color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp,

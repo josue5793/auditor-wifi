@@ -30,7 +30,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Devices
+import androidx.compose.material.icons.filled.Route
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.PictureAsPdf
@@ -132,13 +134,13 @@ fun HistoryScreen(
     LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Recorridos de cobertura", fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                if (walks.isNotEmpty()) TextButton(onClick = onClearWalks) { Text("Borrar") }
+                Box(Modifier.weight(1f)) { ScreenHeader(Icons.Filled.Route, "Recorridos de cobertura", "Zonas, roaming y PDF por recorrido") }
+                if (walks.isNotEmpty()) TextButton(onClick = onClearWalks, modifier = Modifier.defaultMinSize(minHeight = 48.dp)) { Icon(Icons.Filled.Delete, contentDescription = null, modifier = Modifier.size(18.dp)); Spacer(Modifier.size(4.dp)); Text("Borrar") }
             }
         }
         if (walks.isEmpty()) item { Text("Todavía no hay recorridos guardados. Haz uno en la pestaña Recorrido.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
         items(walks) { walk ->
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(12.dp)) {
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(InnerRadius)) {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row {
                         Text(walk.ssid, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
@@ -170,13 +172,13 @@ fun HistoryScreen(
         }
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Historial de auditorías", fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                if (history.isNotEmpty()) TextButton(onClick = onClear) { Text("Borrar") }
+                Box(Modifier.weight(1f)) { ScreenHeader(Tab.HISTORIAL.icon, "Historial de auditorías", "Resultados guardados de auditorías") }
+                if (history.isNotEmpty()) TextButton(onClick = onClear, modifier = Modifier.defaultMinSize(minHeight = 48.dp)) { Icon(Icons.Filled.Delete, contentDescription = null, modifier = Modifier.size(18.dp)); Spacer(Modifier.size(4.dp)); Text("Borrar") }
             }
         }
         if (history.isEmpty()) item { Text("Todavía no hay auditorías guardadas.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
         items(history) { item ->
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(12.dp)) {
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(InnerRadius)) {
                 Column(Modifier.padding(14.dp)) {
                     Row {
                         Text(item.ssid, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))

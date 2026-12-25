@@ -30,7 +30,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AddLocationAlt
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Devices
+import androidx.compose.material.icons.filled.Flag
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.PictureAsPdf
@@ -138,7 +142,7 @@ fun CoverageScreen(
     val currentZone = CoverageZone(zoneName.ifBlank { "Zona actual" }, currentSamples)
     val problemZones = CoverageLogic.problemZones(zones)
     LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        item { Text("Recorrido de cobertura", fontSize = 20.sp, fontWeight = FontWeight.Bold) }
+        item { ScreenHeader(Tab.RECORRIDO.icon, "Recorrido de cobertura", "Señal por zona caminando el sitio") }
         item {
             Text(
                 "Camina por el sitio y marca cada zona (Sala, Patio, Aula 3). La app mide la conexión activa cada 2 segundos, sin escaneo completo y sin internet, para respetar los límites de Android.",
@@ -146,7 +150,7 @@ fun CoverageScreen(
             )
         }
         item {
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(16.dp)) {
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(CardRadius)) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("Red: $ssid", fontWeight = FontWeight.Bold)
                     if (running) {
@@ -181,16 +185,24 @@ fun CoverageScreen(
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth(),
                         )
-                        Button(onClick = onSaveZone, enabled = currentSamples.isNotEmpty(), modifier = Modifier.fillMaxWidth()) {
-                            Text("Guardar zona y seguir caminando")
+                        Button(onClick = onSaveZone, enabled = currentSamples.isNotEmpty(), modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 52.dp), shape = RoundedCornerShape(InnerRadius)) {
+                            Icon(Icons.Filled.AddLocationAlt, contentDescription = null)
+                            Spacer(Modifier.size(8.dp))
+                            Text("Guardar zona y seguir caminando", fontWeight = FontWeight.Bold)
                         }
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             Button(
                                 onClick = onFinish,
                                 enabled = zones.isNotEmpty() || currentSamples.isNotEmpty(),
                                 modifier = Modifier.weight(1f),
-                            ) { Text("Terminar y guardar") }
+                            ) {
+                                Icon(Icons.Filled.Flag, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.size(6.dp))
+                                Text("Terminar y guardar")
+                            }
                             OutlinedButton(onClick = onCancel, modifier = Modifier.weight(1f)) {
+                                Icon(Icons.Filled.Close, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.size(6.dp))
                                 Text("Cancelar")
                             }
                         }
@@ -203,7 +215,9 @@ fun CoverageScreen(
                         Button(onClick = onStart, modifier = Modifier.fillMaxWidth()) {
                             Icon(Icons.Filled.Route, contentDescription = null)
                             Spacer(Modifier.size(8.dp))
-                            Text("Iniciar recorrido")
+                            Icon(Icons.Filled.PlayArrow, contentDescription = null)
+                            Spacer(Modifier.size(8.dp))
+                            Text("Iniciar recorrido", fontWeight = FontWeight.Bold)
                         }
                         if (zones.isNotEmpty()) {
                             Text("Último recorrido en pantalla: ${zones.size} zonas · ${problemZones.size} a atender", color = MaterialTheme.colorScheme.primary, fontSize = 13.sp)
@@ -214,7 +228,7 @@ fun CoverageScreen(
         }
         if (problemZones.isNotEmpty()) {
             item {
-                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer, contentColor = MaterialTheme.colorScheme.onErrorContainer), shape = RoundedCornerShape(12.dp)) {
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer, contentColor = MaterialTheme.colorScheme.onErrorContainer), shape = RoundedCornerShape(InnerRadius)) {
                     Column(Modifier.padding(14.dp)) {
                         Text("Zonas a atender", fontWeight = FontWeight.Bold, color = Red)
                         Text(problemZones.joinToString(", ") { "${it.name} (${it.level.label})" }, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -226,7 +240,7 @@ fun CoverageScreen(
         if (roaming.isNotEmpty()) {
             item { Text("Cambios de AP (roaming)", fontWeight = FontWeight.Bold, fontSize = 16.sp) }
             items(roaming) { event ->
-                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(12.dp)) {
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(InnerRadius)) {
                     Column(Modifier.padding(14.dp)) {
                         Text(event.zoneName, fontWeight = FontWeight.Bold)
                         Text("${event.fromBssid} -> ${event.toBssid}", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
@@ -245,7 +259,7 @@ fun CoverageZoneCard(zone: CoverageZone) {
         CoverageLevel.DEBIL -> Color(0xFFF97316)
         CoverageLevel.SIN_COBERTURA -> Red
     }
-    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(12.dp)) {
+    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(InnerRadius)) {
         Row(Modifier.padding(14.dp)) {
             Box(Modifier.size(12.dp).background(color, RoundedCornerShape(6.dp)))
             Spacer(Modifier.size(10.dp))
