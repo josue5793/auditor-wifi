@@ -2,99 +2,80 @@ name: Android
 
 on:
   push:
-    branches: [main, "feature/**"]
+    branches: [main, "feature/**", "feat/**", "fix/**", "docs/**"]
     tags: ["v*"]
   pull_request:
     branches: [main]
   workflow_dispatch:
 
+# Mínimo privilegio: solo el job de release (tags) escribe.
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
         with:
           distribution: temurin
           java-version: "17"
-
-      # Bootstrap del issue #4: si la rama todavía no trae el wrapper,
-      # se genera con Gradle 8.9 y se commitea en la propia rama.
-      # En main y en PR no se genera nada: el wrapper debe venir en el repo.
-      - name: Generar Gradle Wrapper si falta (solo ramas feature)
-        if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/feature/')
-        run: |
-          if [ ! -f gradlew ]; then
-            echo "Falta el Gradle Wrapper; se genera y se commitea en esta rama."
-          fi
-      - uses: gradle/actions/setup-gradle@v4
-        if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/feature/')
-        with:
-          gradle-version: "8.9"
-      - name: Crear y commitear wrapper
-        if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/feature/')
-        run: |
-          if [ ! -f gradlew ]; then
-            gradle wrapper --gradle-version 8.9 --distribution-type bin
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add gradlew gradlew.bat gradle/wrapper/gradle-wrapper.jar gradle/wrapper/gradle-wrapper.properties
-            git commit -m "CI: agregar Gradle Wrapper 8.9 (#4)"
-            git push origin "HEAD:${GITHUB_REF_NAME}"
-          fi
-
       - name: Verificar wrapper presente
         run: |
           test -f gradlew
-          test -f gradle/wrapper/gradle-wrapper.jar
           test -f gradle/wrapper/gradle-wrapper.properties
           chmod +x gradlew
-          ./gradlew --version
-
       - name: Pruebas unitarias y lint
-        run: ./gradlew testDebugUnitTest lintDebug --stacktrace
-
+        run: |
+          ./gradlew testDebugUnitTest lintDebug --stacktrace
       - name: Compilar APK debug (ramas y PR)
-        if: "!startsWith(github.ref, 'refs/tags/v')"
+        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
         run: |
           ./gradlew assembleDebug --stacktrace
           mkdir -p dist
           cp app/build/outputs/apk/debug/app-debug.apk "dist/auditor-wifi-${GITHUB_REF_NAME//\//-}-debug.apk"
           ls -lh dist
-
-      - name: Preparar clave de firma estable (solo tags)
-        if: startsWith(github.ref, 'refs/tags/v')
-        env:
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-        run: |
-          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
-            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/auditor-wifi-release.keystore"
-            echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/auditor-wifi-release.keystore" >> "$GITHUB_ENV"
-          fi
-
       - name: Compilar APK firmado (solo tags)
         if: startsWith(github.ref, 'refs/tags/v')
         env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "Falta el secreto ANDROID_KEYSTORE_BASE64; no se publica release sin firma."
+            exit 1
+          fi
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/auditor-wifi-release.keystore"
+          echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/auditor-wifi-release.keystore" >> "$GITHUB_ENV"
           ./gradlew assembleRelease --stacktrace
           mkdir -p dist
           cp app/build/outputs/apk/release/app-release.apk "dist/auditor-wifi-${GITHUB_REF_NAME}.apk"
+          cd dist && sha256sum "auditor-wifi-${GITHUB_REF_NAME}.apk" > "auditor-wifi-${GITHUB_REF_NAME}.apk.sha256"
           ls -lh dist
-
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: auditor-wifi-apk
-          path: dist/*.apk
-
-      - name: Publicar release
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
+          name: auditor-wifi-${{ github.sha }}
+          path: dist/**
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          files: dist/*.apk
+          name: auditor-wifi-${{ github.sha }}
+          path: dist
+      - name: Publicar release con APK y SHA-256
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
+        with:
+          files: |
+            dist/auditor-wifi-${{ github.ref_name }}.apk
+            dist/auditor-wifi-${{ github.ref_name }}.apk.sha256
           generate_release_notes: true
