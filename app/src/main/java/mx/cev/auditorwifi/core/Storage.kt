@@ -65,3 +65,76 @@ class AuditStorage(context: Context) {
 
     fun clear() = prefs.edit().remove("items").apply()
 }
+
+/**
+ * Persistencia local de alias personalizados para dispositivos de la red LAN,
+ * indexados por dirección MAC normalizada con respaldo por dirección IP
+ * cuando Android 10+ restringe el acceso a la MAC real.
+ */
+class DeviceAliasStorage(context: Context) {
+    private val prefs = context.getSharedPreferences("device_aliases", Context.MODE_PRIVATE)
+
+    private fun normalizeMac(mac: String): String = mac.trim().uppercase()
+
+    private fun isValidMac(mac: String): Boolean {
+        val normalized = normalizeMac(mac)
+        return normalized.isNotEmpty() &&
+            normalized != "00:00:00:00:00:00" &&
+            normalized != "02:00:00:00:00:00"
+    }
+
+    private fun keyFor(mac: String, ip: String): String =
+        if (isValidMac(mac)) "mac:${normalizeMac(mac)}" else "ip:${ip.trim()}"
+
+    /**
+     * Obtiene el alias guardado buscando primero por MAC válida y luego por IP.
+     * Devuelve cadena vacía si no existe alias registrado.
+     */
+    fun getAlias(mac: String, ip: String): String {
+        if (isValidMac(mac)) {
+            val byMac = prefs.getString("mac:${normalizeMac(mac)}", null)
+            if (!byMac.isNullOrBlank()) return byMac
+        }
+        val cleanIp = ip.trim()
+        if (cleanIp.isNotEmpty()) {
+            val byIp = prefs.getString("ip:$cleanIp", null)
+            if (!byIp.isNullOrBlank()) return byIp
+        }
+        return ""
+    }
+
+    /**
+     * Guarda un alias limpio para el dispositivo o lo elimina si el alias está vacío
+     * (incluyendo el respaldo por IP cuando corresponda).
+     */
+    fun setAlias(mac: String, ip: String, alias: String) {
+        val cleanAlias = alias.trim()
+        val key = keyFor(mac, ip)
+        val cleanIp = ip.trim()
+        val ipKey = if (cleanIp.isNotEmpty()) "ip:$cleanIp" else null
+        val editor = prefs.edit()
+        if (cleanAlias.isEmpty()) {
+            editor.remove(key)
+            if (ipKey != null && ipKey != key) {
+                editor.remove(ipKey)
+            }
+        } else {
+            editor.putString(key, cleanAlias)
+        }
+        editor.apply()
+    }
+
+    /**
+     * Devuelve todos los alias persistidos con sus claves internas.
+     */
+    fun loadAll(): Map<String, String> =
+        prefs.all.mapNotNull { (k, v) ->
+            val value = v as? String
+            if (!value.isNullOrBlank()) k to value else null
+        }.toMap()
+
+    /**
+     * Elimina todos los alias almacenados.
+     */
+    fun clear() = prefs.edit().clear().apply()
+}

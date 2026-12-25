@@ -16,6 +16,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.OutlinedTextField
+import mx.cev.auditorwifi.core.DeviceAliasStorage
+import mx.cev.auditorwifi.core.TrafficSample
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -173,7 +178,8 @@ fun AuditorApp(themeId: String, onThemeChange: (String) -> Unit) {
     val storage = remember { AuditStorage(context) }
     val coverageStorage = remember { CoverageStorage(context) }
     val updater = remember { UpdateManager(context) }
-
+    val aliasStorage = remember { DeviceAliasStorage(context) }
+    var trafficSample by remember { mutableStateOf<TrafficSample?>(null) }
     var tab by remember { mutableStateOf(Tab.INICIO) }
     var loading by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("Listo para auditar") }
@@ -197,6 +203,14 @@ fun AuditorApp(themeId: String, onThemeChange: (String) -> Unit) {
     var updateState by remember { mutableStateOf<UpdateState>(UpdateState.Idle) }
     var autoCheck by remember { mutableStateOf(updater.autoCheck) }
     var autoDownload by remember { mutableStateOf(updater.autoDownload) }
+    /** Guarda o limpia el alias personalizado de un equipo y actualiza la lista en memoria. */
+    val onSaveAlias: (LanDevice, String) -> Unit = { device, alias ->
+        val clean = alias.trim()
+        aliasStorage.setAlias(device.mac, device.ip, clean)
+        devices = devices.map {
+            if (it.ip == device.ip && it.mac == device.mac) it.copy(customAlias = clean) else it
+        }
+    }
 
     fun hasPermissions(): Boolean {
         val location = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
@@ -224,7 +238,7 @@ fun AuditorApp(themeId: String, onThemeChange: (String) -> Unit) {
             status = "Midiendo latencia y velocidad…"
             probe = engine.probe(info.gateway)
             status = "Escaneando tu red local para localizar dispositivos. Hazlo solo en redes propias o con permiso…"
-            devices = engine.discoverDevices(info)
+            devices = engine.discoverDevices(info, aliasStorage)
             engine.lastDiscoveryWarning?.let { status = it }
             val (s, f) = Diagnosis.evaluate(info, networks, probe, devices)
             score = s
@@ -373,6 +387,12 @@ fun AuditorApp(themeId: String, onThemeChange: (String) -> Unit) {
         info = engine.connectionInfo()
         if (updater.autoCheck) checkUpdates()
     }
+    LaunchedEffect(Unit) {
+        while (true) {
+            trafficSample = engine.readTrafficSample(trafficSample)
+            delay(1500L)
+        }
+    }
 
     // Recorrido (#16): mide la conexión activa cada 2 s, sin escaneo
     // completo (Android lo limita) y sin internet; latencia LAN cada ~10 s.
@@ -455,8 +475,8 @@ fun AuditorApp(themeId: String, onThemeChange: (String) -> Unit) {
                         }
                     })
                 Tab.ESCANEO -> ScanScreen(networks, info)
-                Tab.CONEXION -> ConnectionScreen(info, probe)
-                Tab.DISPOSITIVOS -> DevicesScreen(devices, engine)
+                Tab.CONEXION -> ConnectionScreen(info, probe, trafficSample)
+                Tab.DISPOSITIVOS -> DevicesScreen(devices, engine, onSaveAlias = onSaveAlias)
                 Tab.SEGURIDAD -> SecurityScreen(findings, networks, info)
                 Tab.RECORRIDO -> CoverageScreen(
                     running = walkRunning,
@@ -625,7 +645,9 @@ fun DeviceLocatorSection(
     onScan: () -> Unit,
     onLocate: (LanDevice) -> Unit,
     onPing: (LanDevice) -> Unit,
+    onSaveAlias: ((LanDevice, String) -> Unit)? = null,
 ) {
+    var editingDevice by remember { mutableStateOf<LanDevice?>(null) }
     val identified = devices.count { it.identified }
     val unknown = devices.size - identified
     Card(colors = CardDefaults.cardColors(containerColor = Surface), shape = RoundedCornerShape(16.dp)) {
@@ -648,18 +670,28 @@ fun DeviceLocatorSection(
                 Text(if (devices.isEmpty()) "Buscar dispositivos" else "Volver a buscar")
             }
             devices.forEach { device ->
-                DeviceRow(device = device, onLocate = { onLocate(device) }, onPing = { onPing(device) })
+                DeviceRow(device = device, onLocate = { onLocate(device) }, onPing = { onPing(device) }, onEditAlias = if (onSaveAlias != null) ({ editingDevice = device }) else null)
             }
         }
+    }
+    editingDevice?.let {
+        EditAliasDialog(
+            device = it,
+            onDismiss = { editingDevice = null },
+            onSave = { newAlias ->
+                onSaveAlias?.invoke(it, newAlias)
+                editingDevice = null
+            },
+        )
     }
 }
 
 @Composable
-fun DeviceRow(device: LanDevice, onLocate: () -> Unit, onPing: () -> Unit) {
+fun DeviceRow(device: LanDevice, onLocate: () -> Unit, onPing: () -> Unit, onEditAlias: (() -> Unit)? = null) {
     Card(
         colors = CardDefaults.cardColors(containerColor = Bg.copy(alpha = 0.55f)),
         shape = RoundedCornerShape(12.dp),
-        modifier = Modifier.fillMaxWidth().clickable { onLocate() },
+        modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp).clickable { onLocate() },
     ) {
         Column(Modifier.padding(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -672,6 +704,13 @@ fun DeviceRow(device: LanDevice, onLocate: () -> Unit, onPing: () -> Unit) {
                 Spacer(Modifier.size(10.dp))
                 Column(Modifier.weight(1f)) {
                     Text(device.displayName, fontWeight = FontWeight.Bold)
+                    val factoryLabel = device.factoryName.ifBlank { device.hostname.ifBlank { device.vendor } }
+                    if (device.customAlias.isNotBlank() && factoryLabel.isNotBlank()) {
+                        Text("Fábrica / host: $factoryLabel", color = Color.Gray, fontSize = 12.sp)
+                    }
+                    if (device.discoverySource.isNotBlank()) {
+                        Text("Fuente: ${device.discoverySource}", color = Color.Gray, fontSize = 11.sp)
+                    }
                     Text(
                         "${device.ip} · ${device.deviceType}" +
                             if (device.mac.isNotBlank()) " · ${device.mac}" else "",
@@ -684,6 +723,12 @@ fun DeviceRow(device: LanDevice, onLocate: () -> Unit, onPing: () -> Unit) {
                 Column(horizontalAlignment = Alignment.End) {
                     TextButton(onClick = onLocate) { Text("Localizar", color = Accent, fontWeight = FontWeight.Bold, fontSize = 13.sp) }
                     TextButton(onClick = onPing) { Text("Ping", color = Green, fontWeight = FontWeight.Bold, fontSize = 13.sp) }
+                    if (onEditAlias != null) {
+                        TextButton(onClick = onEditAlias, modifier = Modifier.defaultMinSize(minHeight = 48.dp)) {
+                            Text(if (device.customAlias.isNotBlank()) "Editar alias" else "Alias")
+                        }
+                    }
+                }
                 }
             }
         }
@@ -879,7 +924,7 @@ fun ChannelChart(networks: List<WifiNetwork>, band: String) {
 }
 
 @Composable
-fun ConnectionScreen(info: ConnectionInfo, probe: ProbeResult?) {
+fun ConnectionScreen(info: ConnectionInfo, probe: ProbeResult?, trafficSample: TrafficSample? = null) {
     LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item { Text("Conexión actual", fontSize = 20.sp, fontWeight = FontWeight.Bold) }
         item {
@@ -908,7 +953,25 @@ fun ConnectionScreen(info: ConnectionInfo, probe: ProbeResult?) {
                     DataRow("Pérdida de paquetes", probe?.packetLossPercent?.let { "$it %" } ?: "Sin medir")
                     DataRow("Jitter (variación)", probe?.jitterMs?.let { "$it ms" } ?: "Sin medir")
                     DataRow("Velocidad de bajada", probe?.downloadMbps?.let { "%.1f Mbps".format(it) } ?: "Sin medir")
+                    DataRow("Velocidad de subida", probe?.uploadMbps?.let { v -> "%.1f Mbps".format(v) } ?: "No medida")
                     DataRow("Resolución DNS", probe?.dnsLatencyMs?.let { "$it ms" } ?: "Sin medir")
+                }
+            }
+        }
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = Surface), shape = RoundedCornerShape(12.dp)) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Tráfico local en vivo (este teléfono)", fontWeight = FontWeight.Bold)
+                    val formatRate: (Double) -> String = { mbps ->
+                        if (mbps >= 1.0) "%.2f Mbps".format(mbps) else "%.0f KB/s".format(mbps * 125.0)
+                    }
+                    DataRow("Bajada actual", trafficSample?.let { formatRate(it.rxMbps) } ?: "Midiendo...")
+                    DataRow("Subida actual", trafficSample?.let { formatRate(it.txMbps) } ?: "Midiendo...")
+                    Text(
+                        "En Android 10+, el tráfico de otros equipos requiere integración con el router.",
+                        color = Color.Gray,
+                        fontSize = 12.sp,
+                    )
                 }
             }
         }
@@ -924,7 +987,8 @@ fun DataRow(label: String, value: String) {
 }
 
 @Composable
-fun DevicesScreen(devices: List<LanDevice>, engine: NetworkEngine) {
+fun DevicesScreen(devices: List<LanDevice>, engine: NetworkEngine, onSaveAlias: ((LanDevice, String) -> Unit)? = null) {
+    var editingDevice by remember { mutableStateOf<LanDevice?>(null) }
     var pinging by remember { mutableStateOf<LanDevice?>(null) }
     LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item { Text("Dispositivos en la red (${devices.size})", fontSize = 20.sp, fontWeight = FontWeight.Bold) }
@@ -933,26 +997,97 @@ fun DevicesScreen(devices: List<LanDevice>, engine: NetworkEngine) {
             Card(colors = CardDefaults.cardColors(containerColor = Surface), shape = RoundedCornerShape(12.dp)) {
                 Column(Modifier.padding(14.dp)) {
                     Row {
-                        Text(device.ip, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                        Text(device.customAlias.ifBlank { device.displayName }, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                         when {
                             device.isGateway -> Text("PUERTA DE ENLACE", color = Accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                             device.isSelf -> Text("ESTE TELÉFONO", color = Green, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                         }
                     }
+                    Text(device.ip, color = Color.LightGray, fontSize = 13.sp)
+                    if (device.factoryName.isNotBlank()) Text("Fábrica: ${device.factoryName}", color = Color.LightGray, fontSize = 12.sp)
+                    if (device.discoverySource.isNotBlank()) Text("Fuente: ${device.discoverySource}", color = Color.Gray, fontSize = 11.sp)
                     if (device.hostname.isNotBlank()) Text(device.hostname, color = Color.LightGray)
                     if (device.mac.isNotBlank()) Text(device.mac, color = Color.Gray, fontSize = 12.sp)
                     Text(device.deviceType, color = Accent, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                     if (device.vendor.isNotBlank()) Text(device.vendor, color = Color.LightGray, fontSize = 13.sp)
                     if (device.services.isNotEmpty()) Text(device.services.joinToString(" · "), color = Accent, fontSize = 12.sp)
                     device.latencyMs?.let { Text("Respuesta: $it ms", color = Color.Gray, fontSize = 12.sp) }
-                    Button(onClick = { pinging = device }, modifier = Modifier.fillMaxWidth()) { Text("Ping") }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = { pinging = device }, modifier = Modifier.weight(1f)) { Text("Ping") }
+                        if (onSaveAlias != null) {
+                            OutlinedButton(onClick = { editingDevice = device }, modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp)) {
+                                Text(if (device.customAlias.isNotBlank()) "Editar alias" else "Alias")
+                            }
+                        }
+                    }
                 }
             }
         }
     }
+    editingDevice?.let {
+        EditAliasDialog(
+            device = it,
+            onDismiss = { editingDevice = null },
+            onSave = { newAlias ->
+                onSaveAlias?.invoke(it, newAlias)
+                editingDevice = null
+            },
+        )
+    }
     pinging?.let { device ->
         PingDeviceDialog(device = device, engine = engine, onClose = { pinging = null })
     }
+}
+
+/** Diálogo para asignar, editar o limpiar el alias personalizado de un equipo en la red local. */
+@Composable
+fun EditAliasDialog(device: LanDevice, onDismiss: () -> Unit, onSave: (String) -> Unit) {
+    var text by remember(device.ip, device.mac) { mutableStateOf(device.customAlias) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Alias del dispositivo") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("IP: ${device.ip}", color = Color.LightGray, fontSize = 13.sp)
+                val factoryInfo = device.factoryName.ifBlank { device.hostname }
+                if (factoryInfo.isNotBlank()) {
+                    Text("Fábrica / host: $factoryInfo", color = Color.Gray, fontSize = 12.sp)
+                }
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it },
+                    label = { Text("Alias personalizado") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onSave(text) },
+                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+            ) {
+                Text("Guardar")
+            }
+        },
+        dismissButton = {
+            Row {
+                TextButton(
+                    onClick = { onSave("") },
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                ) {
+                    Text("Limpiar")
+                }
+                TextButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                ) {
+                    Text("Cancelar")
+                }
+            }
+        },
+    )
+
 }
 
 @Composable

@@ -13,6 +13,11 @@ import java.util.Date
 import java.util.Locale
 
 object ReportPdf {
+    /**
+     * Genera y comparte el reporte PDF de auditoría incluyendo métricas de conectividad
+     * (bajada, subida, jitter y resolución DNS) y el inventario detallado de dispositivos
+     * con alias, nombre de fábrica, fuente de descubrimiento, latencia y servicios.
+     */
     fun createAndShare(
         context: Context,
         info: ConnectionInfo,
@@ -62,7 +67,9 @@ object ReportPdf {
         probe?.let {
             line("Latencia puerta de enlace: ${it.gatewayLatencyMs?.let { v -> "$v ms" } ?: "sin respuesta"}")
             line("Latencia internet: ${it.internetLatencyMs?.let { v -> "$v ms" } ?: "sin respuesta"}   Pérdida: ${it.packetLossPercent ?: "-"} %")
+            line("Jitter: ${it.jitterMs?.let { v -> "$v ms" } ?: "no medido"}   Resolución DNS: ${it.dnsLatencyMs?.let { v -> "$v ms" } ?: "no medida"}")
             line("Velocidad de bajada: ${it.downloadMbps?.let { v -> "%.1f Mbps".format(v) } ?: "no medida"}")
+            line("Velocidad de subida: ${it.uploadMbps?.let { v -> "%.1f Mbps".format(v) } ?: "no medida"}")
         }
         y += 8f
         line("Hallazgos y recomendaciones", headPaint, 22f)
@@ -104,7 +111,21 @@ object ReportPdf {
         y += 8f
         line("Dispositivos en la red (${devices.size})", headPaint, 22f)
         devices.forEach { device ->
-            line("${device.ip}  ${device.hostname}  ${device.mac}  ${device.vendor}".trim(), smallPaint, 15f)
+            val nameParts = listOfNotNull(
+                device.customAlias.takeIf { it.isNotBlank() }?.let { "Alias: $it" },
+                device.factoryName.takeIf { it.isNotBlank() }?.let { "Fábrica: $it" },
+            )
+            val details = buildList {
+                add(device.ip)
+                if (device.deviceType.isNotBlank()) add(device.deviceType)
+                if (device.mac.isNotBlank()) add("MAC ${device.mac}")
+                if (device.vendor.isNotBlank()) add(device.vendor)
+                if (device.discoverySource.isNotBlank()) add("Fuente: ${device.discoverySource}")
+                device.latencyMs?.let { add("${it} ms") }
+                if (device.services.isNotEmpty()) add("Servicios: ${device.services.joinToString(", ")}")
+            }
+            val header = if (nameParts.isNotEmpty()) "${nameParts.joinToString(" · ")} — " else ""
+            line("$header${details.joinToString(" · ")}", smallPaint, 15f)
         }
         y += 14f
         line("Generado con Auditor WiFi, proyecto open source Apache 2.0.", smallPaint)
