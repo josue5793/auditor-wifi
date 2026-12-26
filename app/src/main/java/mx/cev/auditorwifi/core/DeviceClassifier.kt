@@ -136,11 +136,14 @@ object DeviceClassifier {
             add(DeviceKind.MAC, 10, "SSH abierto (Linux/servidor o Mac)")
         }
         if ("iphone" in services || "_companion-link" in services) add(DeviceKind.PHONE, 35, "Servicio de iPhone anunciado")
-        if ("_airplay" in services) {
+        if ("airplay" in services) {
             add(DeviceKind.TV, 25, "AirPlay anunciado (TV o Apple TV)")
             add(DeviceKind.MAC, 12, "AirPlay anunciado (TV o Apple TV)")
         }
         if ("chromecast" in services || "_googlecast" in services) add(DeviceKind.TV, 40, "Chromecast anunciado")
+        if ("_smb" in services) add(DeviceKind.PC_WINDOWS, 22, "Servicio SMB anunciado (Windows o NAS)")
+        if ("_raop" in services) add(DeviceKind.TV, 18, "Audio AirPlay anunciado")
+        if ("_printer" in services || "_pdl-datastream" in services) add(DeviceKind.PRINTER, 40, "Servicio de impresora anunciado")
 
         signals.openPorts.distinct().forEach { port ->
             when (port) {
@@ -186,6 +189,11 @@ object DeviceClassifier {
         }
         return DeviceClassification(top.key, confidence, notes)
     }
+
+    /** Extrae el TTL de la salida del ping del sistema (`ttl=64` / `TTL=128`). */
+    fun parsePingTtl(output: String): Int? =
+        Regex("""(?i)ttl[= ]\s*(\d{1,3})""").find(output)?.groupValues?.get(1)?.toIntOrNull()
+            ?.takeIf { it in 1..255 }
 
     /** MAC localmente administrada (aleatoria): segundo dígito hex en 2, 6, A o E. */
     fun isRandomizedMac(mac: String): Boolean {

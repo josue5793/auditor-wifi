@@ -1,6 +1,7 @@
 package mx.cev.auditorwifi.core
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -83,5 +84,26 @@ class DeviceClassifierTest {
     @Test fun puertaDeEnlaceYEsteTelefono() {
         assertEquals(DeviceKind.ROUTER, DeviceClassifier.classify(DeviceSignals(isGateway = true)).kind)
         assertEquals(DeviceKind.PHONE, DeviceClassifier.classify(DeviceSignals(isSelf = true)).kind)
+    }
+
+    @Test fun parsePingTtl() {
+        assertEquals(64, DeviceClassifier.parsePingTtl("64 bytes from 192.168.1.5: icmp_seq=1 ttl=64 time=3.1 ms"))
+        assertEquals(128, DeviceClassifier.parsePingTtl("Respuesta desde 192.168.1.9: bytes=32 tiempo=2ms TTL=128"))
+        assertNull(DeviceClassifier.parsePingTtl("Destination Host Unreachable"))
+        assertNull(DeviceClassifier.parsePingTtl(""))
+    }
+
+    @Test fun senalesMdnsPorTipoDeServicio() {
+        assertEquals(
+            DeviceKind.PRINTER,
+            DeviceClassifier.classify(DeviceSignals(services = listOf("_ipp._tcp."))).kind,
+        )
+        assertEquals(
+            DeviceKind.PHONE,
+            DeviceClassifier.classify(DeviceSignals(services = listOf("_companion-link._tcp."), vendor = "Apple")).kind,
+        )
+        // El servicio «AirPlay» del puerto 7000 también cuenta, no solo _airplay.
+        val tv = DeviceClassifier.classify(DeviceSignals(services = listOf("AirPlay"), openPorts = listOf(7000)))
+        assertEquals(DeviceKind.TV, tv.kind)
     }
 }

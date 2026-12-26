@@ -450,7 +450,7 @@ class NetworkEngine(context: Context) {
      * Descubre dispositivos y nombres anunciados mediante mDNS/DNS-SD usando [NsdManager]
      * para servicios comunes de red local. Devuelve un mapa `ip -> nombreServicio`.
      */
-    private fun discoverMdns(timeoutMs: Long = 2200L): Map<String, String> {
+    private fun discoverMdns(timeoutMs: Long = 2200L): Map<String, Pair<String, List<String>>> {
         val nsdManager = appContext.getSystemService(Context.NSD_SERVICE) as? NsdManager
             ?: return emptyMap()
         val serviceTypes = listOf(
@@ -461,8 +461,11 @@ class NetworkEngine(context: Context) {
             "_raop._tcp.",
             "_smb._tcp.",
             "_ssh._tcp.",
+            "_companion-link._tcp.",
+            "_printer._tcp.",
+            "_pdl-datastream._tcp.",
         )
-        val discovered = ConcurrentHashMap<String, String>()
+        val discovered = ConcurrentHashMap<String, Pair<String, MutableList<String>>>()
         val listeners = mutableListOf<NsdManager.DiscoveryListener>()
         try {
             serviceTypes.forEach { type ->
@@ -481,7 +484,10 @@ class NetworkEngine(context: Context) {
                                 override fun onServiceResolved(resolved: NsdServiceInfo?) {
                                     val ip = resolved?.host?.hostAddress ?: return
                                     val name = resolved.serviceName?.trim().orEmpty()
-                                    if (name.isNotEmpty()) discovered.putIfAbsent(ip, name)
+                                    if (name.isNotEmpty()) {
+                                        val entry = discovered.getOrPut(ip) { name to mutableListOf() }
+                                        synchronized(entry.second) { if (type !in entry.second) entry.second += type }
+                                    }
                                 }
                             })
                         }
@@ -587,7 +593,7 @@ class NetworkEngine(context: Context) {
             runCatching { if (multicastLock?.isHeld == true) multicastLock.release() }
         }
         val semaphore = Semaphore(32)
-        coroutineScope {
+        val found = coroutineScope {
             (0 until totalHosts).map { offset ->
                 async {
                     semaphore.withPermit {
@@ -604,7 +610,8 @@ class NetworkEngine(context: Context) {
                             val tcpOk = tcpMs != null
                             val reachable = icmpOk || tcpOk
                             val mac = arp[ip].orEmpty()
-                            val mdnsName = mdnsNames[ip].orEmpty()
+                            val mdnsName = mdnsNames[ip]?.first.orEmpty()
+                            val mdnsTypes = mdnsNames[ip]?.second.orEmpty()
                             val ssdpName = ssdpNames[ip].orEmpty()
                             if (!reachable && ip != info.ip && ip != info.gateway && mdnsName.isBlank() && ssdpName.isBlank()) {
                                 null
@@ -613,7 +620,7 @@ class NetworkEngine(context: Context) {
                                     .getOrDefault("").takeIf { it != ip }.orEmpty()
                                 val vendor = vendorOf(mac)
                                 val probed = if (reachable) probeServices(ip) else emptyList()
-                                val services = probed.map { it.second }.distinct()
+                                val services = (probed.map { it.second } + mdnsTypes).distinct()
                                 val openPorts = probed.map { it.first }
                                 val factoryName = mdnsName.ifBlank { ssdpName.ifBlank { hostname } }
                                 val discoverySource = buildList {
@@ -655,9 +662,73 @@ class NetworkEngine(context: Context) {
                         }
                     }
                 }
-            }.awaitAll().filterNotNull().sortedBy { ipToLong(it.ip) ?: 0L }
+            }.awaitAll().filterNotNull()
         }
+        // #45: releer ARP tras el barrido. El AP conoce clientes asociados
+        // que no responden a ICMP/TCP; si quedaron en la tabla ARP se
+        // incluyen como «visto en ARP, no responde», sin fingir tipo.
+        val arpAfter = readArpTable()
+        val foundIps = found.map { it.ip }.toSet()
+        val arpOnly = arpAfter.entries
+            .filter { (ip, _) -> ip !in foundIps && ip != info.ip }
+            .map { (ip, mac) ->
+                val vendor = vendorOf(mac)
+                val manualType = aliasStorage?.getManualType(mac, ip) ?: ""
+                val base = DeviceClassifier.classify(
+                    DeviceSignals(vendor = vendor, mac = mac, isGateway = ip == info.gateway),
+                    DeviceKind.fromNameOrLabel(manualType),
+                )
+                val classification = base.copy(
+                    signals = base.signals + "Visto en la tabla ARP; no respondió al barrido",
+                )
+                LanDevice(
+                    ip = ip, hostname = "", mac = mac, vendor = vendor,
+                    latencyMs = null, isGateway = ip == info.gateway, isSelf = false,
+                    deviceType = classification.kind.label, services = emptyList(),
+                    customAlias = aliasStorage?.getAlias(mac, ip) ?: "",
+                    discoverySource = "ARP (sin respuesta)", factoryName = "",
+                    openPorts = emptyList(), classification = classification,
+                    manualType = manualType,
+                )
+            }
+        // #45: TTL real con el ping del sistema, solo para equipos ya
+        // encontrados que respondieron (no para todo el barrido).
+        val enriched = coroutineScope {
+            found.map { device ->
+                async {
+                    if (device.isSelf || device.latencyMs == null) device
+                    else {
+                        val ttl = pingTtl(device.ip)
+                        if (ttl == null) device else {
+                            val classification = DeviceClassifier.classify(
+                                DeviceSignals(
+                                    vendor = device.vendor, hostname = device.hostname,
+                                    factoryName = device.factoryName, services = device.services,
+                                    openPorts = device.openPorts, mac = device.mac,
+                                    isGateway = device.isGateway, isSelf = device.isSelf, ttl = ttl,
+                                ),
+                                DeviceKind.fromNameOrLabel(device.manualType),
+                            )
+                            device.copy(
+                                classification = classification,
+                                deviceType = classification.kind.label,
+                            )
+                        }
+                    }
+                }
+            }.awaitAll()
+        }
+        (enriched + arpOnly).sortedBy { ipToLong(it.ip) ?: 0L }
     }
+
+    /** TTL de respuesta con el ping del sistema, sin root (#45). */
+    private fun pingTtl(ip: String): Int? = runCatching {
+        val process = ProcessBuilder("ping", "-c", "1", "-W", "1", ip)
+            .redirectErrorStream(true).start()
+        val output = process.inputStream.bufferedReader().readText()
+        process.waitFor()
+        DeviceClassifier.parsePingTtl(output)
+    }.getOrNull()
 
     private fun ipToLong(ip: String): Long? {
         val parts = ip.split('.')
