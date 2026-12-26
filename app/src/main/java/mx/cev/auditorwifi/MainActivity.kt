@@ -207,6 +207,7 @@ fun AuditorApp(viewModel: AuditorViewModel, themeId: String, onThemeChange: (Str
     val scope = rememberCoroutineScope()
     val vm = viewModel
     var pendingPdfWalk by remember { mutableStateOf<CoverageWalk?>(null) }
+    var pendingPdfComparison by remember { mutableStateOf<Triple<AuditSnapshot, AuditSnapshot, String>?>(null) }
     var showPdfWarning by remember { mutableStateOf(false) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -243,8 +244,12 @@ fun AuditorApp(viewModel: AuditorViewModel, themeId: String, onThemeChange: (Str
                 TextButton(onClick = {
                     showPdfWarning = false
                     val walk = pendingPdfWalk
+                    val comparison = pendingPdfComparison
                     scope.launch {
-                        if (walk != null) ReportPdf.createAndShareCoverage(context, walk)
+                        if (comparison != null) ReportPdf.createAndShareComparison(
+                            context, comparison.first, comparison.second, comparison.third,
+                        )
+                        else if (walk != null) ReportPdf.createAndShareCoverage(context, walk)
                         else ReportPdf.createAndShare(
                             context, vm.info, vm.score ?: 0, vm.findings, vm.networks,
                             vm.devices, vm.probe,
@@ -341,7 +346,7 @@ fun AuditorApp(viewModel: AuditorViewModel, themeId: String, onThemeChange: (Str
                     historyCount = vm.history.size,
                     updateAvailable = vm.updateState is UpdateState.Available,
                     onSaveAlias = vm::saveAlias,
-                    onPdf = { pendingPdfWalk = null; showPdfWarning = true },
+                    onPdf = { pendingPdfWalk = null; pendingPdfComparison = null; showPdfWarning = true },
                 )
                 Tab.ESCANEO -> ScanScreen(vm.networks, vm.info)
                 Tab.CONEXION -> ConnectionScreen(vm.info, vm.probe, vm.trafficSample)
@@ -367,7 +372,12 @@ fun AuditorApp(viewModel: AuditorViewModel, themeId: String, onThemeChange: (Str
                     walks = vm.walks,
                     onClear = { vm.clearHistory() },
                     onClearWalks = { vm.clearWalks() },
-                    onShareWalk = { walk -> pendingPdfWalk = walk; showPdfWarning = true },
+                    onShareWalk = { walk -> pendingPdfWalk = walk; pendingPdfComparison = null; showPdfWarning = true },
+                    onSaveChangeNote = { id, note -> vm.saveChangeNote(id, note) },
+                    onShareComparison = { before, after, note ->
+                        pendingPdfComparison = Triple(before, after, note)
+                        showPdfWarning = true
+                    },
                 )
                 Tab.HERRAMIENTAS -> ToolsScreen(lastTool = vm.lastTool, onOpenTraceroute = { vm.openTraceroute() }, onOpenDns = { vm.openDns() }, onOpenWakeOnLan = { vm.openWakeOnLan() })
                 Tab.TRACEROUTE -> TracerouteScreen(

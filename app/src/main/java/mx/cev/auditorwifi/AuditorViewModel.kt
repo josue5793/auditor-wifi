@@ -51,6 +51,9 @@ import mx.cev.auditorwifi.core.WolStorage
 import mx.cev.auditorwifi.core.WolWatchState
 import mx.cev.auditorwifi.core.TrafficSample
 import mx.cev.auditorwifi.core.WifiNetwork
+import mx.cev.auditorwifi.core.bandOf
+import mx.cev.auditorwifi.core.countInterferingNetworks
+import mx.cev.auditorwifi.core.frequencyToChannel
 import mx.cev.auditorwifi.update.UpdateManager
 import mx.cev.auditorwifi.update.UpdateState
 import java.io.File
@@ -324,6 +327,8 @@ class AuditorViewModel(application: Application) : AndroidViewModel(application)
             status = MeasurementNotes.statusWithWarnings("Auditoría completa", warnings)
             if (save) {
                 val now = System.currentTimeMillis()
+                val current = networks.firstOrNull { it.bssid.equals(info.bssid, true) }
+                val connected = info.ssid != "Sin conexión"
                 storage.save(
                     AuditSnapshot(
                         id = now,
@@ -337,6 +342,27 @@ class AuditorViewModel(application: Application) : AndroidViewModel(application)
                         findings = f,
                         networksCount = networks.size,
                         devicesCount = devices.size,
+                        // Métricas para comparar antes/después (#15); lo no
+                        // medido queda null y se muestra como «sin dato».
+                        rssiDbm = if (connected) info.rssi else null,
+                        channel = current?.channel
+                            ?: frequencyToChannel(info.frequency).takeIf { it > 0 },
+                        band = current?.band
+                            ?: if (info.frequency > 0) bandOf(info.frequency) else null,
+                        security = current?.security,
+                        linkSpeedMbps = info.linkSpeedMbps.takeIf { it > 0 },
+                        neighborNetworks = networks.count { !it.bssid.equals(info.bssid, true) },
+                        interferingNetworks = if (current != null) {
+                            countInterferingNetworks(networks, info)
+                        } else null,
+                        gatewayLatencyMs = probe?.gatewayLatencyMs,
+                        internetLatencyMs = probe?.internetLatencyMs,
+                        packetLossPercent = probe?.packetLossPercent,
+                        jitterMs = probe?.jitterMs,
+                        downloadMbps = probe?.downloadMbps,
+                        uploadMbps = probe?.uploadMbps,
+                        securityIssues = Diagnosis.securityFindings(networks, info)
+                            .count { it.severity == Severity.WARN || it.severity == Severity.BAD },
                     )
                 )
                 history = storage.load()
@@ -481,6 +507,12 @@ class AuditorViewModel(application: Application) : AndroidViewModel(application)
             if (it.ip == device.ip && it.mac == device.mac) it.copy(customAlias = clean) else it
         }
         persistAuditDraft()
+    }
+
+    /** Nota del cambio realizado, guardada en la auditoría «después» (#15). */
+    fun saveChangeNote(snapshotId: Long, note: String) {
+        storage.updateChangeNote(snapshotId, note)
+        history = storage.load()
     }
 
     fun clearHistory() {

@@ -108,6 +108,28 @@ data class AuditSnapshot(
     val findings: List<Finding>,
     val networksCount: Int,
     val devicesCount: Int,
+    // Métricas para la comparación antes/después (#15). Son anulables:
+    // las auditorías guardadas por versiones anteriores no las tienen y
+    // la comparación las muestra como «sin dato» en vez de inventarlas.
+    val rssiDbm: Int? = null,
+    val channel: Int? = null,
+    val band: String? = null,
+    val security: String? = null,
+    val linkSpeedMbps: Int? = null,
+    /** Redes vecinas detectadas, sin contar la propia. */
+    val neighborNetworks: Int? = null,
+    /** Redes vecinas en el mismo canal o en canales solapados. */
+    val interferingNetworks: Int? = null,
+    val gatewayLatencyMs: Long? = null,
+    val internetLatencyMs: Long? = null,
+    val packetLossPercent: Int? = null,
+    val jitterMs: Long? = null,
+    val downloadMbps: Double? = null,
+    val uploadMbps: Double? = null,
+    /** Hallazgos de seguridad con severidad AVISO o PROBLEMA. */
+    val securityIssues: Int? = null,
+    /** Nota libre del cambio realizado antes de esta auditoría (#15). */
+    val changeNote: String = "",
 )
 
 fun frequencyToChannel(freq: Int): Int = when {
