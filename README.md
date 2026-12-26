@@ -7,9 +7,9 @@ No solo mide tu red: te dice qué está mal y cómo arreglarlo. Está pensada
 para trabajo de campo en escuelas y redes propias: llegar, auditar, encontrar
 el problema y dejar un reporte que otra persona pueda entender.
 
-Versión publicada actual: **0.7.0**. Requiere Android 8.0 (API 26) o superior.
+Versión publicada actual: **0.8.0**. Requiere Android 8.0 (API 26) o superior.
 
-## Qué hace la versión 0.7.0
+## Qué hace la versión 0.8.0
 
 - **Auditoría con puntuación y semáforo**: diagnóstico rápido de la red
   conectada con hallazgos y recomendaciones en español.
@@ -103,14 +103,21 @@ GitHub. El PDF solo sale del teléfono cuando tú lo compartes, y lleva los
 datos de la auditoría (red, equipos, hallazgos): compártelo solo con quien
 deba verlo.
 
-Pendiente conocido: el respaldo automático de Android (`allowBackup`) y la
-verificación de hash del APK del actualizador están en el cierre de
-privacidad y CI, issues
+Desde la 0.8.0 el respaldo automático de Android está apagado
+(`allowBackup=false`), la app avisa antes de compartir un PDF y el
+actualizador verifica el SHA-256 del APK antes de instalarlo; la
+validación en campo sigue en los issues
 [#10](https://github.com/josue5793/auditor-wifi/issues/10),
 [#11](https://github.com/josue5793/auditor-wifi/issues/11) y
 [#22](https://github.com/josue5793/auditor-wifi/issues/22).
 
 ## Historial de versiones
+
+- **0.8.0**: clasificación y descubrimiento reforzados (#45: ARP tras el
+  barrido con equipos «sin respuesta», TTL real y tipos mDNS) y cierre de
+  privacidad y CI (#22: respaldo apagado, aviso antes de compartir PDF,
+  PDF fuera del hilo principal, actualizador con verificación SHA-256,
+  permisos mínimos y actions por SHA). Validación en campo en curso.
 
 - **0.7.0**: Herramientas (traceroute, prueba DNS comparativa y Wake-on-LAN),
   clasificación de dispositivos por tipo con confianza y señales, ping por
