@@ -1,3 +1,5 @@
+import java.io.FileInputStream
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -18,25 +20,42 @@ android {
         buildConfigField("String", "GITHUB_REPO", "\"auditor-wifi\"")
     }
 
+    val releaseKeystorePath = System.getenv("ANDROID_KEYSTORE_PATH")
+    val hasReleaseSigning = !releaseKeystorePath.isNullOrBlank()
+    if (hasReleaseSigning) {
+        val keystoreFile = file(releaseKeystorePath)
+        try {
+            FileInputStream(keystoreFile).use { }
+        } catch (e: Exception) {
+            throw GradleException(
+                "ANDROID_KEYSTORE_PATH no apunta a un keystore legible: $releaseKeystorePath",
+                e
+            )
+        }
+        if (System.getenv("ANDROID_KEYSTORE_PASSWORD").isNullOrBlank()) {
+            throw GradleException("Falta ANDROID_KEYSTORE_PASSWORD para firmar release")
+        }
+    }
+
     signingConfigs {
         create("release") {
-            val keystorePath = System.getenv("ANDROID_KEYSTORE_PATH")
-            if (!keystorePath.isNullOrBlank()) {
-                storeFile = file(keystorePath)
+            if (hasReleaseSigning) {
+                storeFile = file(releaseKeystorePath)
                 storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
                 keyAlias = System.getenv("ANDROID_KEY_ALIAS") ?: "auditor-wifi"
-                keyPassword = System.getenv("ANDROID_KEY_PASSWORD") ?: System.getenv("ANDROID_KEYSTORE_PASSWORD")
+                keyPassword = System.getenv("ANDROID_KEY_PASSWORD")
+                    ?: System.getenv("ANDROID_KEYSTORE_PASSWORD")
             }
         }
     }
     buildTypes {
         getByName("debug") {
-            if (!System.getenv("ANDROID_KEYSTORE_PATH").isNullOrBlank()) {
+            if (hasReleaseSigning) {
                 signingConfig = signingConfigs.getByName("release")
             }
         }
         release {
-            if (!System.getenv("ANDROID_KEYSTORE_PATH").isNullOrBlank()) {
+            if (hasReleaseSigning) {
                 signingConfig = signingConfigs.getByName("release")
             }
             isMinifyEnabled = true
