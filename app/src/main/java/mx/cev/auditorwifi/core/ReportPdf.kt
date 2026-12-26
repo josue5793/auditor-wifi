@@ -191,6 +191,112 @@ object ReportPdf {
         )
     }
 
+    /**
+     * PDF de la comparación antes/después (#15): tabla con deltas y la nota
+     * del cambio realizado, como evidencia del trabajo para el cliente.
+     */
+    suspend fun createAndShareComparison(
+        context: Context,
+        before: AuditSnapshot,
+        after: AuditSnapshot,
+        note: String,
+    ) {
+        val comparison = AuditComparisonLogic.compare(before, after, note)
+        // Generación fuera del hilo principal, como el resto de reportes (#10).
+        val file = withContext(Dispatchers.IO) { createComparisonFile(context, comparison, before, after) }
+        withContext(Dispatchers.Main) {
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = "application/pdf"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_SUBJECT, "Comparación antes/después — ${after.ssid}")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            context.startActivity(Intent.createChooser(intent, "Compartir comparación"))
+        }
+    }
+
+    private fun createComparisonFile(
+        context: Context,
+        comparison: AuditComparison,
+        before: AuditSnapshot,
+        after: AuditSnapshot,
+    ): File {
+        val dir = File(context.filesDir, "reports").apply { mkdirs() }
+        val file = File(dir, "comparacion-antes-despues-${System.currentTimeMillis()}.pdf")
+        val document = PdfDocument()
+        val titlePaint = Paint().apply { textSize = 22f; typeface = Typeface.DEFAULT_BOLD }
+        val headPaint = Paint().apply { textSize = 15f; typeface = Typeface.DEFAULT_BOLD }
+        val bodyPaint = Paint().apply { textSize = 11.5f }
+        val smallPaint = Paint().apply { textSize = 10f }
+        var pageNumber = 1
+        var page = document.startPage(PdfDocument.PageInfo.Builder(595, 842, pageNumber).create())
+        var canvas = page.canvas
+        var y = 48f
+
+        fun newPage() {
+            document.finishPage(page)
+            pageNumber++
+            page = document.startPage(PdfDocument.PageInfo.Builder(595, 842, pageNumber).create())
+            canvas = page.canvas
+            y = 48f
+        }
+        fun line(text: String, paint: Paint = bodyPaint, gap: Float = 17f) {
+            wrap(text, paint, 500f).forEach { part ->
+                if (y > 790f) newPage()
+                canvas.drawText(part, 48f, y, paint)
+                y += gap
+            }
+        }
+
+        val format = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale("es", "MX"))
+        line("Auditor WiFi — Comparación antes/después", titlePaint, 30f)
+        line("Antes: ${before.ssid} · ${format.format(Date(before.timestamp))} · ${before.score}/100", smallPaint)
+        line("Después: ${after.ssid} · ${format.format(Date(after.timestamp))} · ${after.score}/100", smallPaint)
+        if (!comparison.sameSsid) {
+            line("Aviso: las auditorías son de redes distintas (${before.ssid} y ${after.ssid}); la comparación es solo referencial.", smallPaint, 15f)
+        }
+        y += 6f
+        line("Cambio realizado", headPaint, 22f)
+        line(comparison.note.ifBlank { "Sin nota registrada." })
+        y += 8f
+        line("Resultado", headPaint, 22f)
+        line(comparison.verdict)
+        y += 8f
+        line("Tabla antes/después", headPaint, 22f)
+        comparison.rows.forEach { row ->
+            val tag = when (row.direction) {
+                ChangeDirection.IMPROVED -> "[MEJORÓ]"
+                ChangeDirection.WORSENED -> "[EMPEORÓ]"
+                ChangeDirection.SAME -> "[IGUAL]"
+                ChangeDirection.UNKNOWN -> "[SIN DATO]"
+            }
+            line("$tag ${row.label}: ${row.beforeText} -> ${row.afterText} (${row.deltaText})", bodyPaint, 16f)
+        }
+        y += 8f
+        line("Hallazgos de la auditoría posterior", headPaint, 22f)
+        if (after.findings.isEmpty()) line("Sin hallazgos registrados.", smallPaint, 15f)
+        after.findings.forEach { finding ->
+            val tag = when (finding.severity) {
+                Severity.OK -> "[OK]"
+                Severity.WARN -> "[AVISO]"
+                Severity.BAD -> "[PROBLEMA]"
+                Severity.INFO -> "[INFO]"
+            }
+            line("$tag ${finding.title}", bodyPaint, 16f)
+            line("    ${finding.detail}", smallPaint, 15f)
+            if (finding.recommendation.isNotBlank()) line("    Recomendación: ${finding.recommendation}", smallPaint, 15f)
+            y += 4f
+        }
+        y += 14f
+        line("Generado con Auditor WiFi, proyecto open source Apache 2.0.", smallPaint)
+
+        document.finishPage(page)
+        FileOutputStream(file).use { document.writeTo(it) }
+        document.close()
+        return file
+    }
+
     private fun wrap(text: String, paint: Paint, maxWidth: Float): List<String> =
         wrapText(text, maxWidth) { paint.measureText(it) }
 

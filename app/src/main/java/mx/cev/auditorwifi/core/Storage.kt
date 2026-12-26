@@ -31,13 +31,38 @@ class AuditStorage(context: Context) {
                     },
                     networksCount = o.optInt("networks"),
                     devicesCount = o.optInt("devices"),
+                    // Métricas de comparación (#15): ausentes en auditorías
+                    // de versiones anteriores, quedan null («sin dato»).
+                    rssiDbm = if (o.has("rssi")) o.optInt("rssi") else null,
+                    channel = if (o.has("channel")) o.optInt("channel") else null,
+                    band = if (o.has("band")) o.optString("band") else null,
+                    security = if (o.has("security")) o.optString("security") else null,
+                    linkSpeedMbps = if (o.has("linkSpeed")) o.optInt("linkSpeed") else null,
+                    neighborNetworks = if (o.has("neighbors")) o.optInt("neighbors") else null,
+                    interferingNetworks = if (o.has("interfering")) o.optInt("interfering") else null,
+                    gatewayLatencyMs = if (o.has("gatewayLatency")) o.optLong("gatewayLatency") else null,
+                    internetLatencyMs = if (o.has("internetLatency")) o.optLong("internetLatency") else null,
+                    packetLossPercent = if (o.has("packetLoss")) o.optInt("packetLoss") else null,
+                    jitterMs = if (o.has("jitter")) o.optLong("jitter") else null,
+                    downloadMbps = if (o.has("download")) o.optDouble("download") else null,
+                    uploadMbps = if (o.has("upload")) o.optDouble("upload") else null,
+                    securityIssues = if (o.has("securityIssues")) o.optInt("securityIssues") else null,
+                    changeNote = o.optString("changeNote"),
                 )
             }.getOrNull()
         }.sortedByDescending { it.timestamp }
     }
 
     fun save(snapshot: AuditSnapshot) {
-        val items = (listOf(snapshot) + load()).take(100)
+        writeAll((listOf(snapshot) + load()).take(100))
+    }
+
+    /** Guarda la nota del cambio realizado en la auditoría «después» (#15). */
+    fun updateChangeNote(id: Long, note: String) {
+        writeAll(load().map { if (it.id == id) it.copy(changeNote = note.trim()) else it })
+    }
+
+    private fun writeAll(items: List<AuditSnapshot>) {
         val array = JSONArray()
         items.forEach { item ->
             val findings = JSONArray()
@@ -58,6 +83,21 @@ class AuditStorage(context: Context) {
                 put("findings", findings)
                 put("networks", item.networksCount)
                 put("devices", item.devicesCount)
+                item.rssiDbm?.let { put("rssi", it) }
+                item.channel?.let { put("channel", it) }
+                item.band?.let { put("band", it) }
+                item.security?.let { put("security", it) }
+                item.linkSpeedMbps?.let { put("linkSpeed", it) }
+                item.neighborNetworks?.let { put("neighbors", it) }
+                item.interferingNetworks?.let { put("interfering", it) }
+                item.gatewayLatencyMs?.let { put("gatewayLatency", it) }
+                item.internetLatencyMs?.let { put("internetLatency", it) }
+                item.packetLossPercent?.let { put("packetLoss", it) }
+                item.jitterMs?.let { put("jitter", it) }
+                item.downloadMbps?.let { put("download", it) }
+                item.uploadMbps?.let { put("upload", it) }
+                item.securityIssues?.let { put("securityIssues", it) }
+                if (item.changeNote.isNotBlank()) put("changeNote", item.changeNote)
             })
         }
         prefs.edit().putString("items", array.toString()).apply()
