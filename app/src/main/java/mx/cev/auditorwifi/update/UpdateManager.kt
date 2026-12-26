@@ -17,6 +17,7 @@ import java.net.HttpURLConnection
 import java.net.SocketTimeoutException
 import java.net.URL
 import java.net.UnknownHostException
+import java.security.MessageDigest
 
 /**
  * Protocolo de actualización desde GitHub Releases.
@@ -24,7 +25,7 @@ import java.net.UnknownHostException
  * 1. Consulta GET /repos/{owner}/{repo}/releases/latest en la API de GitHub.
  * 2. Compara el tag (vX.Y.Z) contra BuildConfig.VERSION_NAME.
  * 3. Si hay versión nueva, descarga automáticamente el asset .apk de la release
- *    a la caché interna verificando tamaño cuando GitHub lo reporta.
+ *    a la caché interna verificando tamaño y SHA-256 publicado por GitHub.
  * 4. Pide al usuario confirmar la instalación: Android no permite instalar
  *    en silencio fuera de Google Play o de un dispositivo administrado, así
  *    que el último toque siempre es del usuario.
@@ -35,6 +36,7 @@ data class UpdateInfo(
     val apkUrl: String,
     val apkName: String,
     val sizeBytes: Long,
+    val sha256: String,
     val releaseUrl: String,
 )
 
@@ -104,16 +106,23 @@ class UpdateManager(private val context: Context) {
             apkUrl = asset.optString("browser_download_url"),
             apkName = asset.optString("name"),
             sizeBytes = asset.optLong("size"),
+            sha256 = parseSha256Digest(asset.optString("digest")),
             releaseUrl = json.optString("html_url"),
         )
     }
 
     suspend fun download(info: UpdateInfo, onProgress: (Int) -> Unit): File = withContext(Dispatchers.IO) {
+        require(info.sha256.matches(Regex("[0-9a-f]{64}"))) {
+            "La release no publica el SHA-256 del APK; no se descarga por seguridad."
+        }
         val dir = File(context.cacheDir, "updates").apply { mkdirs() }
-        val target = File(dir, info.apkName.ifBlank { "auditor-wifi-${info.version}.apk" })
+        val target = File(dir, safeApkName(info.apkName, info.version))
         if (target.exists() && info.sizeBytes > 0 && target.length() == info.sizeBytes) {
-            onProgress(100)
-            return@withContext target
+            if (sha256(target) == info.sha256) {
+                onProgress(100)
+                return@withContext target
+            }
+            target.delete()
         }
         val conn = URL(info.apkUrl).openConnection() as HttpURLConnection
         conn.connectTimeout = 10000
@@ -139,6 +148,10 @@ class UpdateManager(private val context: Context) {
         if (info.sizeBytes > 0 && downloaded != info.sizeBytes) {
             temp.delete()
             error("La descarga quedó incompleta ($downloaded de ${info.sizeBytes} bytes).")
+        }
+        if (sha256(temp) != info.sha256) {
+            temp.delete()
+            error("El APK descargado no coincide con el SHA-256 publicado; se descartó.")
         }
         if (target.exists()) target.delete()
         check(temp.renameTo(target)) { "No se pudo guardar la actualización." }
@@ -168,6 +181,31 @@ class UpdateManager(private val context: Context) {
     }
 
     companion object {
+        /** Nombre seguro dentro de caché: sin rutas ni `../` (#11). */
+        fun safeApkName(apkName: String, version: String): String {
+            val name = File(apkName).name
+            return if (name.endsWith(".apk", ignoreCase = true) && name.length > 4) name
+            else "auditor-wifi-$version.apk"
+        }
+
+        /** Digest de la API de GitHub: `sha256:<hex>` (#11). */
+        fun parseSha256Digest(digest: String): String =
+            digest.trim().lowercase().removePrefix("sha256:")
+                .takeIf { it.matches(Regex("[0-9a-f]{64}")) } ?: ""
+
+        fun sha256(file: File): String {
+            val digest = MessageDigest.getInstance("SHA-256")
+            file.inputStream().use { input ->
+                val buffer = ByteArray(64 * 1024)
+                while (true) {
+                    val n = input.read(buffer)
+                    if (n <= 0) break
+                    digest.update(buffer, 0, n)
+                }
+            }
+            return digest.digest().joinToString("") { "%02x".format(it) }
+        }
+
         /** #35: nunca mostrar el error crudo («timeout») al usuario. */
         fun friendlyError(e: Throwable, downloading: Boolean = false): String = when (e) {
             is SocketTimeoutException, is UnknownHostException, is ConnectException, is IOException ->

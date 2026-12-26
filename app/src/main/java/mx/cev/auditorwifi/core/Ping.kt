@@ -36,6 +36,7 @@ data class PingStats(
     val lastTcpPort: Int? = null,
     val lastAnsweredAtMs: Long? = null,
     val consecutiveFailures: Int = 0,
+    val consecutiveSuccesses: Int = 0,
     val minLatencyMs: Long? = null,
     val maxLatencyMs: Long? = null,
     private val latencySumMs: Long = 0,
@@ -48,7 +49,8 @@ data class PingStats(
         get() = when {
             sent == 0 -> PingState.WAITING
             consecutiveFailures >= 3 -> PingState.NO_RESPONSE
-            failures > 0 -> PingState.INTERMITTENT
+            consecutiveFailures > 0 -> PingState.INTERMITTENT
+            failures > 0 && consecutiveSuccesses < 3 -> PingState.INTERMITTENT
             else -> PingState.CONNECTED
         }
 
@@ -63,6 +65,7 @@ data class PingStats(
                 lastTcpPort = result.tcpPort,
                 lastAnsweredAtMs = nowMs,
                 consecutiveFailures = 0,
+                consecutiveSuccesses = consecutiveSuccesses + 1,
                 minLatencyMs = minOf(minLatencyMs ?: latency, latency),
                 maxLatencyMs = maxOf(maxLatencyMs ?: latency, latency),
                 latencySumMs = latencySumMs + latency,
@@ -74,6 +77,7 @@ data class PingStats(
                 lastMethod = PingMethod.NONE,
                 lastTcpPort = null,
                 consecutiveFailures = consecutiveFailures + 1,
+                consecutiveSuccesses = 0,
             )
         }
 

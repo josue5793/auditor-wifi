@@ -39,6 +39,10 @@ class PingTest {
         s = s.record(ok(9), 2_000)
         assertEquals(0, s.consecutiveFailures)
         assertEquals(PingState.INTERMITTENT, s.state)
+        // Tras tres respuestas seguidas el semáforo se recupera; la pérdida histórica se conserva.
+        s = s.record(ok(8), 3_000).record(ok(7), 4_000)
+        assertEquals(PingState.CONNECTED, s.state)
+        assertEquals(1, s.failures)
     }
 
     @Test fun `tres fallos seguidos sin respuesta y tiempo desde ultima`() {

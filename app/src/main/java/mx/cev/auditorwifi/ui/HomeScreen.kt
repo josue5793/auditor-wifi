@@ -378,17 +378,28 @@ fun DeviceRow(device: LanDevice, onLocate: () -> Unit, onPing: () -> Unit, onEdi
 
 @Composable
 fun LocateDeviceDialog(device: LanDevice, engine: NetworkEngine, onClose: () -> Unit) {
-    var latency by remember { mutableStateOf<Long?>(device.latencyMs) }
-    var checks by remember { mutableStateOf(0) }
-    var failures by remember { mutableStateOf(0) }
+    var stats by remember(device.ip) { mutableStateOf(PingStats()) }
+    var nowMs by remember(device.ip) { mutableStateOf(System.currentTimeMillis()) }
     LaunchedEffect(device.ip) {
         while (true) {
-            val result = engine.pingOnce(device.ip)
-            latency = result
-            checks++
-            if (result == null) failures++
+            delay(1000)
+            nowMs = System.currentTimeMillis()
+        }
+    }
+    LaunchedEffect(device.ip) {
+        while (true) {
+            val result = engine.pingDetailed(device.ip)
+            nowMs = System.currentTimeMillis()
+            stats = stats.record(result, nowMs)
             delay(1000)
         }
+    }
+    val latency = stats.lastLatencyMs
+    val stateColor = when (stats.state) {
+        PingState.CONNECTED -> Green
+        PingState.INTERMITTENT -> Yellow
+        PingState.NO_RESPONSE -> Red
+        PingState.WAITING -> MaterialTheme.colorScheme.onSurfaceVariant
     }
     AlertDialog(
         onDismissRequest = onClose,
@@ -405,13 +416,22 @@ fun LocateDeviceDialog(device: LanDevice, engine: NetworkEngine, onClose: () -> 
                 if (device.vendor.isNotBlank()) Text("Fabricante: ${device.vendor}")
                 if (device.services.isNotEmpty()) Text("Servicios: ${device.services.joinToString(", ")}")
                 Spacer(Modifier.height(8.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(14.dp).background(stateColor, RoundedCornerShape(7.dp)))
+                    Spacer(Modifier.size(8.dp))
+                    Text(stats.state.label, color = stateColor, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                }
                 Text(
                     latency?.let { "Responde en $it ms" } ?: "Sin respuesta en la última prueba",
-                    color = if (latency != null) Green else Red,
+                    color = stateColor,
                     fontWeight = FontWeight.Bold,
                     fontSize = 18.sp,
                 )
-                Text("Pruebas: $checks · Fallos: $failures", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Método: " + if (latency != null) {
+                    if (stats.lastTcpPort != null) "TCP puerto ${stats.lastTcpPort}" else stats.lastMethod.label
+                } else "ICMP / isReachable con respaldo TCP")
+                Text("Pruebas: ${stats.sent} · Respuestas: ${stats.received} · Fallos: ${stats.failures} · Pérdida: ${stats.lossPercent} %", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(stats.lastAnswerLabel(nowMs), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(
                     "Camina por el sitio con esta ventana abierta: si la latencia baja y deja de fallar, estás cerca del equipo o de su punto de acceso. Para apagarlo o identificarlo físicamente, desconéctalo y observa cuándo deja de responder.",
                     fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -427,6 +447,12 @@ fun PingDeviceDialog(device: LanDevice, engine: NetworkEngine, onClose: () -> Un
     var stats by remember(device.ip) { mutableStateOf(PingStats()) }
     var continuous by remember(device.ip) { mutableStateOf(true) }
     var nowMs by remember(device.ip) { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(device.ip) {
+        while (true) {
+            delay(1000)
+            nowMs = System.currentTimeMillis()
+        }
+    }
     LaunchedEffect(device.ip, continuous) {
         while (true) {
             val result = engine.pingDetailed(device.ip)
