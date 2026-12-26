@@ -113,6 +113,12 @@ validación en campo sigue en los issues
 
 ## Historial de versiones
 
+- **0.8.4**: alineación de versión. Las releases 0.8.1–0.8.3 corrigieron la
+  firma y publicación del APK, pero el `versionName` interno quedó en 0.8.0,
+  así que la app instalada se mostraba como 0.8.0. Esta versión sube
+  `versionName` a 0.8.4 y `versionCode` a 17 para que la versión instalada
+  coincida con la release; sin cambios funcionales respecto a 0.8.3.
+
 - **0.8.0**: clasificación y descubrimiento reforzados (#45: ARP tras el
   barrido con equipos «sin respuesta», TTL real y tipos mDNS) y cierre de
   privacidad y CI (#22: respaldo apagado, aviso antes de compartir PDF,
